@@ -1,7 +1,10 @@
 #![allow(non_camel_case_types)]
 
+#[cfg(unix)]
 use std::ffi::c_void;
-use std::os::raw::{c_int, c_ulong};
+use std::os::raw::c_int;
+#[cfg(unix)]
+use std::os::raw::c_ulong;
 
 pub type tcflag_t = u32;
 pub type cc_t = u8;
@@ -60,6 +63,7 @@ pub struct Termios {
 
 pub type SignalHandler = extern "C" fn(c_int);
 
+#[cfg(unix)]
 unsafe extern "C" {
     pub fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     pub fn tcgetattr(fd: c_int, termios_p: *mut Termios) -> c_int;
@@ -70,4 +74,10 @@ unsafe extern "C" {
     pub fn tcdrain(fd: c_int) -> c_int;
     pub fn signal(signum: c_int, handler: SignalHandler) -> SignalHandler;
     pub fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
+}
+
+#[cfg(not(unix))]
+#[allow(dead_code)]
+pub unsafe fn signal(_signum: c_int, handler: SignalHandler) -> SignalHandler {
+    handler
 }

@@ -1,8 +1,12 @@
+#[cfg(unix)]
 use crate::linux;
 use std::fs::File;
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::mem::MaybeUninit;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::thread;
@@ -13,6 +17,7 @@ pub struct SerialPort {
 }
 
 impl SerialPort {
+    #[cfg(unix)]
     pub fn open<P: AsRef<Path>>(path: P, baudrate: i32, nonblocking: bool) -> io::Result<Self> {
         let mut flags = linux::O_NOCTTY;
         if nonblocking {
@@ -27,11 +32,22 @@ impl SerialPort {
         Ok(Self { file })
     }
 
+    #[cfg(not(unix))]
+    pub fn open<P: AsRef<Path>>(_path: P, _baudrate: i32, _nonblocking: bool) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "serial ports require a Unix target",
+        ))
+    }
+
     pub fn write_all_drain(&mut self, data: &[u8]) -> io::Result<()> {
         self.file.write_all(data)?;
-        let ret = unsafe { linux::tcdrain(self.file.as_raw_fd()) };
-        if ret < 0 {
-            return Err(io::Error::last_os_error());
+        #[cfg(unix)]
+        {
+            let ret = unsafe { linux::tcdrain(self.file.as_raw_fd()) };
+            if ret < 0 {
+                return Err(io::Error::last_os_error());
+            }
         }
         Ok(())
     }
@@ -55,12 +71,14 @@ impl SerialPort {
     }
 
     pub fn flush(&self) {
+        #[cfg(unix)]
         unsafe {
             linux::tcflush(self.file.as_raw_fd(), linux::TCIOFLUSH);
         }
     }
 }
 
+#[cfg(unix)]
 fn configure(fd: i32, baudrate: i32) -> io::Result<()> {
     let mut termios = MaybeUninit::<linux::Termios>::uninit();
     let ret = unsafe { linux::tcgetattr(fd, termios.as_mut_ptr()) };
@@ -109,6 +127,7 @@ fn configure(fd: i32, baudrate: i32) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn baud_to_speed(baudrate: i32) -> linux::speed_t {
     match baudrate {
         9600 => linux::B9600,

@@ -136,9 +136,383 @@ pub fn parse_yolov8_output(
     detections
 }
 
+/// 直接从 YOLOv8 通道优先原始输出张量(`[batch, 4+classes, num_boxes]`)解析候选框:
+/// 先做快速置信度预筛(单类热路径只读 1 个字节),跳过 99%+ 背景框的坐标反量化,
+/// 消除每帧 168KB `Vec<f32>` 堆分配(musl 上会触发 mmap/munmap + 缺页中断)。
+#[allow(clippy::too_many_arguments)]
+pub fn parse_yolov8_output_raw(
+    kind: RawTensorKind,
+    ptr: *const u8,
+    count: usize,
+    shape: [i32; 4],
+    classes_num: i32,
+    confidence_threshold: f32,
+    qscale: f32,
+    zero_point: i32,
+) -> Vec<Detection> {
+    let batch = shape[0].max(0) as usize;
+    let channels = shape[1].max(0) as usize;
+    let num_boxes = shape[2].max(0) as usize;
+    let classes_num = classes_num.max(0) as usize;
+    if batch == 0 || channels <= 4 || num_boxes == 0 || classes_num == 0 {
+        return Vec::new();
+    }
+    let total_needed = batch
+        .saturating_mul(channels)
+        .saturating_mul(num_boxes);
+    if count < total_needed {
+        return Vec::new();
+    }
+    if classes_num + 4 > channels {
+        return Vec::new();
+    }
+
+    match kind {
+        RawTensorKind::Fp32 => {
+            let data = unsafe { std::slice::from_raw_parts(ptr as *const f32, count) };
+            parse_yolov8_output(
+                &data[..total_needed],
+                [shape[0], shape[1], shape[2], shape[3]],
+                classes_num as i32,
+                confidence_threshold,
+            )
+        }
+        RawTensorKind::Int8 => {
+            let data = unsafe { std::slice::from_raw_parts(ptr as *const i8, total_needed) };
+            // 安全整数下界:留 1 LSB 余量防浮点舍入边界误杀,命中后再做精确 f32 判定。
+            let min_q = if qscale > 0.0 {
+                ((confidence_threshold / qscale).floor() as i32 - 1).clamp(i8::MIN as i32, i8::MAX as i32) as i8
+            } else {
+                i8::MIN
+            };
+            let mut detections = Vec::with_capacity(16);
+            for b in 0..batch {
+                let batch_base = b * channels * num_boxes;
+                if classes_num == 1 {
+                    let score_row = batch_base + 4 * num_boxes;
+                    let cx_row = batch_base;
+                    let cy_row = batch_base + num_boxes;
+                    let w_row = batch_base + 2 * num_boxes;
+                    let h_row = batch_base + 3 * num_boxes;
+                    for j in 0..num_boxes {
+                        let q = data[score_row + j];
+                        if q < min_q {
+                            continue;
+                        }
+                        let score = q as f32 * qscale;
+                        if score <= confidence_threshold {
+                            continue;
+                        }
+                        detections.push(Detection {
+                            bbox: Box2d {
+                                x: data[cx_row + j] as f32 * qscale,
+                                y: data[cy_row + j] as f32 * qscale,
+                                w: data[w_row + j] as f32 * qscale,
+                                h: data[h_row + j] as f32 * qscale,
+                            },
+                            cls: 0,
+                            score,
+                            batch_idx: b as i32,
+                        });
+                    }
+                } else {
+                    for j in 0..num_boxes {
+                        let mut max_score = -1.0f32;
+                        let mut max_cls = 0usize;
+                        for c in 0..classes_num {
+                            let score = data[batch_base + (4 + c) * num_boxes + j] as f32 * qscale;
+                            if score > max_score {
+                                max_score = score;
+                                max_cls = c;
+                            }
+                        }
+                        if max_score <= confidence_threshold {
+                            continue;
+                        }
+                        detections.push(Detection {
+                            bbox: Box2d {
+                                x: data[batch_base + j] as f32 * qscale,
+                                y: data[batch_base + num_boxes + j] as f32 * qscale,
+                                w: data[batch_base + 2 * num_boxes + j] as f32 * qscale,
+                                h: data[batch_base + 3 * num_boxes + j] as f32 * qscale,
+                            },
+                            cls: max_cls as i32,
+                            score: max_score,
+                            batch_idx: b as i32,
+                        });
+                    }
+                }
+            }
+            detections
+        }
+        RawTensorKind::Uint8 => {
+            let data = unsafe { std::slice::from_raw_parts(ptr, total_needed) };
+            let min_q = if qscale > 0.0 {
+                ((confidence_threshold / qscale).floor() as i32 + zero_point - 1)
+                    .clamp(0, u8::MAX as i32) as u8
+            } else {
+                0
+            };
+            let mut detections = Vec::with_capacity(16);
+            for b in 0..batch {
+                let batch_base = b * channels * num_boxes;
+                if classes_num == 1 {
+                    let score_row = batch_base + 4 * num_boxes;
+                    let cx_row = batch_base;
+                    let cy_row = batch_base + num_boxes;
+                    let w_row = batch_base + 2 * num_boxes;
+                    let h_row = batch_base + 3 * num_boxes;
+                    for j in 0..num_boxes {
+                        let q = data[score_row + j];
+                        if q < min_q {
+                            continue;
+                        }
+                        let score = (q as i32 - zero_point) as f32 * qscale;
+                        if score <= confidence_threshold {
+                            continue;
+                        }
+                        detections.push(Detection {
+                            bbox: Box2d {
+                                x: (data[cx_row + j] as i32 - zero_point) as f32 * qscale,
+                                y: (data[cy_row + j] as i32 - zero_point) as f32 * qscale,
+                                w: (data[w_row + j] as i32 - zero_point) as f32 * qscale,
+                                h: (data[h_row + j] as i32 - zero_point) as f32 * qscale,
+                            },
+                            cls: 0,
+                            score,
+                            batch_idx: b as i32,
+                        });
+                    }
+                } else {
+                    for j in 0..num_boxes {
+                        let mut max_score = -1.0f32;
+                        let mut max_cls = 0usize;
+                        for c in 0..classes_num {
+                            let score = (data[batch_base + (4 + c) * num_boxes + j] as i32
+                                - zero_point) as f32
+                                * qscale;
+                            if score > max_score {
+                                max_score = score;
+                                max_cls = c;
+                            }
+                        }
+                        if max_score <= confidence_threshold {
+                            continue;
+                        }
+                        detections.push(Detection {
+                            bbox: Box2d {
+                                x: (data[batch_base + j] as i32 - zero_point) as f32 * qscale,
+                                y: (data[batch_base + num_boxes + j] as i32 - zero_point) as f32
+                                    * qscale,
+                                w: (data[batch_base + 2 * num_boxes + j] as i32 - zero_point) as f32
+                                    * qscale,
+                                h: (data[batch_base + 3 * num_boxes + j] as i32 - zero_point) as f32
+                                    * qscale,
+                            },
+                            cls: max_cls as i32,
+                            score: max_score,
+                            batch_idx: b as i32,
+                        });
+                    }
+                }
+            }
+            detections
+        }
+        RawTensorKind::Bf16 => {
+            let data = unsafe { std::slice::from_raw_parts(ptr as *const u16, total_needed) };
+            let mut detections = Vec::with_capacity(16);
+            for b in 0..batch {
+                let batch_base = b * channels * num_boxes;
+                for j in 0..num_boxes {
+                    let mut max_score = -1.0f32;
+                    let mut max_cls = 0usize;
+                    for c in 0..classes_num {
+                        let score = f32::from_bits(
+                            (data[batch_base + (4 + c) * num_boxes + j] as u32) << 16,
+                        );
+                        if score > max_score {
+                            max_score = score;
+                            max_cls = c;
+                        }
+                    }
+                    if max_score <= confidence_threshold {
+                        continue;
+                    }
+                    detections.push(Detection {
+                        bbox: Box2d {
+                            x: f32::from_bits((data[batch_base + j] as u32) << 16),
+                            y: f32::from_bits((data[batch_base + num_boxes + j] as u32) << 16),
+                            w: f32::from_bits((data[batch_base + 2 * num_boxes + j] as u32) << 16),
+                            h: f32::from_bits((data[batch_base + 3 * num_boxes + j] as u32) << 16),
+                        },
+                        cls: max_cls as i32,
+                        score: max_score,
+                        batch_idx: b as i32,
+                    });
+                }
+            }
+            detections
+        }
+        RawTensorKind::Int16 => {
+            let data = unsafe { std::slice::from_raw_parts(ptr as *const i16, total_needed) };
+            let min_q = if qscale > 0.0 {
+                ((confidence_threshold / qscale).floor() as i32 - 1)
+                    .clamp(i16::MIN as i32, i16::MAX as i32) as i16
+            } else {
+                i16::MIN
+            };
+            let mut detections = Vec::with_capacity(16);
+            for b in 0..batch {
+                let batch_base = b * channels * num_boxes;
+                if classes_num == 1 {
+                    let score_row = batch_base + 4 * num_boxes;
+                    let cx_row = batch_base;
+                    let cy_row = batch_base + num_boxes;
+                    let w_row = batch_base + 2 * num_boxes;
+                    let h_row = batch_base + 3 * num_boxes;
+                    for j in 0..num_boxes {
+                        let q = data[score_row + j];
+                        if q < min_q {
+                            continue;
+                        }
+                        let score = q as f32 * qscale;
+                        if score <= confidence_threshold {
+                            continue;
+                        }
+                        detections.push(Detection {
+                            bbox: Box2d {
+                                x: data[cx_row + j] as f32 * qscale,
+                                y: data[cy_row + j] as f32 * qscale,
+                                w: data[w_row + j] as f32 * qscale,
+                                h: data[h_row + j] as f32 * qscale,
+                            },
+                            cls: 0,
+                            score,
+                            batch_idx: b as i32,
+                        });
+                    }
+                } else {
+                    for j in 0..num_boxes {
+                        let mut max_score = -1.0f32;
+                        let mut max_cls = 0usize;
+                        for c in 0..classes_num {
+                            let score = data[batch_base + (4 + c) * num_boxes + j] as f32 * qscale;
+                            if score > max_score {
+                                max_score = score;
+                                max_cls = c;
+                            }
+                        }
+                        if max_score <= confidence_threshold {
+                            continue;
+                        }
+                        detections.push(Detection {
+                            bbox: Box2d {
+                                x: data[batch_base + j] as f32 * qscale,
+                                y: data[batch_base + num_boxes + j] as f32 * qscale,
+                                w: data[batch_base + 2 * num_boxes + j] as f32 * qscale,
+                                h: data[batch_base + 3 * num_boxes + j] as f32 * qscale,
+                            },
+                            cls: max_cls as i32,
+                            score: max_score,
+                            batch_idx: b as i32,
+                        });
+                    }
+                }
+            }
+            detections
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawTensorKind {
+    Fp32,
+    Int8,
+    Uint8,
+    Bf16,
+    Int16,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Box2d, Detection, cal_iou, correct_yolo_boxes, nms, parse_yolov8_output};
+    use super::{
+        Box2d, Detection, RawTensorKind, cal_iou, correct_yolo_boxes, nms, parse_yolov8_output,
+        parse_yolov8_output_raw,
+    };
+
+    #[test]
+    fn raw_int8_and_uint8_match_full_dequant_exactly() {
+        // 1 batch, 5 channels, 6 boxes; 3rd box sits right on the 0.5 threshold boundary.
+        let num_boxes = 6usize;
+        let qscale = 0.005f32;
+        let scores_f = [0.10f32, 0.49, 0.50, 0.51, 0.88, 0.05];
+        let cx_f = [0.10f32, 0.20, 0.30, 0.40, 0.50, 0.60];
+        let cy_f = [0.11f32, 0.21, 0.31, 0.41, 0.51, 0.61];
+        let w_f = [0.05f32, 0.06, 0.07, 0.08, 0.09, 0.10];
+        let h_f = [0.04f32, 0.05, 0.06, 0.07, 0.08, 0.09];
+
+        // Reference: full dequantization -> parse_yolov8_output
+        let mut int8 = Vec::new();
+        for row in [cx_f, cy_f, w_f, h_f, scores_f] {
+            for v in row {
+                int8.push((v / qscale).round() as i8);
+            }
+        }
+        let deq_i8: Vec<f32> = int8.iter().map(|&v| v as f32 * qscale).collect();
+        let ref_i8 = parse_yolov8_output(&deq_i8, [1, 5, num_boxes as i32, 1], 1, 0.5);
+        let raw_int8 = parse_yolov8_output_raw(
+            RawTensorKind::Int8,
+            int8.as_ptr() as *const u8,
+            int8.len(),
+            [1, 5, num_boxes as i32, 1],
+            1,
+            0.5,
+            qscale,
+            0,
+        );
+        assert_eq!(raw_int8.len(), ref_i8.len());
+        assert_eq!(raw_int8.len(), 2);
+        for (a, b) in raw_int8.iter().zip(ref_i8.iter()) {
+            assert_eq!(a.bbox.x, b.bbox.x);
+            assert_eq!(a.bbox.y, b.bbox.y);
+            assert_eq!(a.bbox.w, b.bbox.w);
+            assert_eq!(a.bbox.h, b.bbox.h);
+            assert_eq!(a.score, b.score);
+        }
+
+        // UINT8 with zero_point
+        let zp = 20i32;
+        let mut uint8 = Vec::new();
+        for row in [cx_f, cy_f, w_f, h_f, scores_f] {
+            for v in row {
+                uint8.push(((v / qscale).round() as i32 + zp) as u8);
+            }
+        }
+        let deq_u8: Vec<f32> = uint8
+            .iter()
+            .map(|&v| (v as i32 - zp) as f32 * qscale)
+            .collect();
+        let ref_u8 = parse_yolov8_output(&deq_u8, [1, 5, num_boxes as i32, 1], 1, 0.5);
+        let raw_u8 = parse_yolov8_output_raw(
+            RawTensorKind::Uint8,
+            uint8.as_ptr(),
+            uint8.len(),
+            [1, 5, num_boxes as i32, 1],
+            1,
+            0.5,
+            qscale,
+            zp,
+        );
+        assert_eq!(raw_u8.len(), ref_u8.len());
+        assert_eq!(raw_u8.len(), 2);
+        for (a, b) in raw_u8.iter().zip(ref_u8.iter()) {
+            assert_eq!(a.bbox.x, b.bbox.x);
+            assert_eq!(a.bbox.y, b.bbox.y);
+            assert_eq!(a.bbox.w, b.bbox.w);
+            assert_eq!(a.bbox.h, b.bbox.h);
+            assert_eq!(a.score, b.score);
+        }
+    }
 
     #[test]
     fn iou_identical_boxes_is_one() {

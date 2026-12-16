@@ -83,7 +83,7 @@ impl Error for TpuError {}
 #[cfg(target_arch = "riscv64")]
 mod imp {
     use super::{CameraFrame, Detection, InferTiming, InferenceConfig, ModelInputFormat, TpuError};
-    use crate::detector::{correct_yolo_boxes, nms, parse_yolov8_output};
+    use crate::detector::{RawTensorKind, correct_yolo_boxes, nms, parse_yolov8_output_raw};
     use crate::image_bridge;
     use std::ffi::{CString, c_char, c_int, c_void};
     use std::os::unix::ffi::OsStrExt;
@@ -298,6 +298,60 @@ mod imp {
             Ok(detections)
         }
 
+        /// 零中间缓冲直通推理:直接把相机 I422 帧转换进 TPU 输入张量内存(无额外 921KB
+        /// `input_buffer` 分配与 memcpy),像素与分步路径逐字节完全一致。
+        pub fn infer_i422_timed(
+            &mut self,
+            frame: &CameraFrame,
+            config: InferenceConfig,
+            mut timing: Option<&mut InferTiming>,
+        ) -> Result<Vec<Detection>, TpuError> {
+            let (input_ptr, input_len) = self.input_buffer()?;
+            let input = unsafe { slice::from_raw_parts_mut(input_ptr, input_len) };
+            let image_w = frame.width as i32;
+            let image_h = frame.height as i32;
+
+            let pre_start = Instant::now();
+            match self.input_format {
+                ModelInputFormat::RgbPlanar => image_bridge::yuv422p_to_rgb_planar(
+                    &frame.pixels,
+                    input,
+                    self.input_w,
+                    self.input_h,
+                ),
+                ModelInputFormat::Yuv420Planar => image_bridge::yuv422p_to_yuv420p_scaled(
+                    &frame.pixels,
+                    input,
+                    image_w,
+                    image_h,
+                    self.input_w,
+                    self.input_h,
+                ),
+                ModelInputFormat::YuvNv12 => {
+                    image_bridge::yuv422p_to_nv12(&frame.pixels, input, self.input_w, self.input_h)
+                }
+                ModelInputFormat::YuvNv21 => {
+                    image_bridge::yuv422p_to_nv21(&frame.pixels, input, self.input_w, self.input_h)
+                }
+            }
+            .map_err(|err| TpuError::new(format!("YUV preprocess failed: {err}")))?;
+            let preprocess_us = pre_start.elapsed().as_micros() as i64;
+
+            let (detections, forward_us, postprocess_us) =
+                self.forward_and_detections(config, image_w, image_h)?;
+
+            if let Some(t) = timing.as_deref_mut() {
+                *t = InferTiming {
+                    decode_us: 0,
+                    resize_us: preprocess_us,
+                    preprocess_us,
+                    forward_us,
+                    postprocess_us,
+                };
+            }
+            Ok(detections)
+        }
+
         pub fn infer_rgb_planar_timed(
             &mut self,
             rgb_planar: &[u8],
@@ -468,20 +522,36 @@ mod imp {
             if self.output_num < 1 || self.output_shapes.is_empty() {
                 return Err(TpuError::new("model has no output tensor"));
             }
-            let output = unsafe { &mut *self.outputs };
+            let output = unsafe { &*self.outputs };
             let shape = self.output_shapes[0];
             let count = output.count;
-            let ptr = unsafe { CVI_NN_TensorPtr(output as *mut CviTensor) };
+            let ptr = unsafe { CVI_NN_TensorPtr(self.outputs) };
             if ptr.is_null() {
                 return Err(TpuError::new("output tensor pointer is null"));
             }
 
-            let data = tensor_to_f32(output, ptr, count)?;
-            Ok(parse_yolov8_output(
-                &data,
+            let kind = match output.fmt {
+                CVI_FMT_FP32 => RawTensorKind::Fp32,
+                CVI_FMT_INT8 => RawTensorKind::Int8,
+                CVI_FMT_UINT8 => RawTensorKind::Uint8,
+                CVI_FMT_BF16 => RawTensorKind::Bf16,
+                CVI_FMT_INT16 => RawTensorKind::Int16,
+                other => {
+                    return Err(TpuError::new(format!(
+                        "unsupported output tensor format: {other}"
+                    )));
+                }
+            };
+
+            Ok(parse_yolov8_output_raw(
+                kind,
+                ptr as *const u8,
+                count,
                 [shape.dim[0], shape.dim[1], shape.dim[2], shape.dim[3]],
                 config.classes_num,
                 config.confidence_threshold,
+                output.qscale,
+                output.zero_point,
             ))
         }
     }
@@ -493,44 +563,6 @@ mod imp {
                     CVI_NN_CleanupModel(self.model);
                 }
             }
-        }
-    }
-
-    fn tensor_to_f32(
-        tensor: &CviTensor,
-        ptr: *mut c_void,
-        count: usize,
-    ) -> Result<Vec<f32>, TpuError> {
-        match tensor.fmt {
-            CVI_FMT_FP32 => {
-                let src = unsafe { slice::from_raw_parts(ptr as *const f32, count) };
-                Ok(src.to_vec())
-            }
-            CVI_FMT_INT8 => {
-                let src = unsafe { slice::from_raw_parts(ptr as *const i8, count) };
-                Ok(src.iter().map(|v| *v as f32 * tensor.qscale).collect())
-            }
-            CVI_FMT_UINT8 => {
-                let src = unsafe { slice::from_raw_parts(ptr as *const u8, count) };
-                Ok(src
-                    .iter()
-                    .map(|v| (*v as i32 - tensor.zero_point) as f32 * tensor.qscale)
-                    .collect())
-            }
-            CVI_FMT_BF16 => {
-                let src = unsafe { slice::from_raw_parts(ptr as *const u16, count) };
-                Ok(src
-                    .iter()
-                    .map(|v| f32::from_bits((*v as u32) << 16))
-                    .collect())
-            }
-            CVI_FMT_INT16 => {
-                let src = unsafe { slice::from_raw_parts(ptr as *const i16, count) };
-                Ok(src.iter().map(|v| *v as f32 * tensor.qscale).collect())
-            }
-            other => Err(TpuError::new(format!(
-                "unsupported output tensor format: {other}"
-            ))),
         }
     }
 }
@@ -609,6 +641,17 @@ mod imp {
             _image: &[u8],
             _out_path: &Path,
             _config: InferenceConfig,
+        ) -> Result<Vec<Detection>, TpuError> {
+            Err(TpuError::new(
+                "akars was built without SG2002 TPU runtime support",
+            ))
+        }
+
+        pub fn infer_i422_timed(
+            &mut self,
+            _frame: &CameraFrame,
+            _config: InferenceConfig,
+            _timing: Option<&mut InferTiming>,
         ) -> Result<Vec<Detection>, TpuError> {
             Err(TpuError::new(
                 "akars was built without SG2002 TPU runtime support",

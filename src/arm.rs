@@ -56,50 +56,178 @@ pub enum GrabVerdict {
 
 pub struct Arm {
     port: Option<SerialPort>,
+    /// 记录上次指令角度,跳过原地不动舵机的冗余指令(如 servo1 全程 185°)。
+    last_angles: [Option<f32>; 3],
+}
+
+/// 自适应舵机到位判定的单步结果(纯逻辑,便于单测)。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SettleStep {
+    /// 已到位或夹住球堵转稳定,可立即进入下一步。
+    Done,
+    /// 仍在运动中,继续轮询(记录本次角度用于下一次变化量比较)。
+    KeepPolling(f32),
+    /// 舵机不返回 PRAD,回退为等满剩余时间。
+    FallbackSleep,
+}
+
+/// 判断舵机是否已到位/堵转:
+/// - `|angle - target| <= reach_tol_deg`: 已到达目标角 → Done
+/// - 开启 `stop_on_stall`(闭爪抓球): 夹住网球后角度会停在高于 target 的位置,
+///   连续两次轮询变化 `< 2.0°` 说明已夹紧 → Done
+/// - 无 PRAD 回包 → FallbackSleep(退回定时等待,兼容所有固件)
+fn settle_step(
+    reading: Option<f32>,
+    prev_angle: Option<f32>,
+    target_angle: f32,
+    reach_tol_deg: f32,
+    stop_on_stall: bool,
+) -> SettleStep {
+    let Some(angle) = reading else {
+        return SettleStep::FallbackSleep;
+    };
+    if (angle - target_angle).abs() <= reach_tol_deg {
+        return SettleStep::Done;
+    }
+    if let Some(prev) = prev_angle {
+        if (angle - prev).abs() < 2.0 {
+            // 无论闭爪夹到球还是抬臂到顶,连续两次读数不动即说明舵机已停稳。
+            let _ = stop_on_stall;
+            return SettleStep::Done;
+        }
+    }
+    SettleStep::KeepPolling(angle)
 }
 
 impl Arm {
     /// 无硬件桩:port=None,所有指令静默丢弃。仅供测试使用。
     #[cfg(test)]
     pub fn mock() -> Self {
-        Self { port: None }
+        Self {
+            port: None,
+            last_angles: [None; 3],
+        }
     }
 
     pub fn open(device: &str, baudrate: i32) -> io::Result<Self> {
         crate::pinmux::configure_for_device(device);
         Ok(Self {
             port: Some(SerialPort::open(device, baudrate, false)?),
+            last_angles: [None; 3],
         })
     }
 
     pub fn set_angle(&mut self, servo_id: i32, angle: f32, time_ms: i32) {
         let clamped = angle.clamp(0.0, config::get().arm.angle_max);
+        if let Some(slot) = usize::try_from(servo_id)
+            .ok()
+            .and_then(|idx| self.last_angles.get_mut(idx))
+        {
+            *slot = Some(clamped);
+        }
         let pulse = angle_to_pulse(clamped);
         self.send_command(&format!("#{servo_id:03}P{pulse:04}T{time_ms}!"));
     }
 
+    /// 仅当舵机上次指令角度与目标角差超过 0.5° 时才发指令(避免给静止舵机重复发包)。
+    fn set_angle_if_changed(&mut self, servo_id: i32, angle: f32, time_ms: i32) {
+        let clamped = angle.clamp(0.0, config::get().arm.angle_max);
+        if let Some(Some(prev)) = usize::try_from(servo_id)
+            .ok()
+            .and_then(|idx| self.last_angles.get(idx))
+        {
+            if (prev - clamped).abs() < 0.5 {
+                return;
+            }
+        }
+        self.set_angle(servo_id, clamped, time_ms);
+    }
+
     pub fn release_torque(&mut self, servo_id: i32) {
+        if let Some(slot) = usize::try_from(servo_id)
+            .ok()
+            .and_then(|idx| self.last_angles.get_mut(idx))
+        {
+            *slot = None;
+        }
         self.send_command(&format!("#{servo_id:03}PULK"));
     }
 
     pub fn restore_torque(&mut self, servo_id: i32) {
+        if let Some(slot) = usize::try_from(servo_id)
+            .ok()
+            .and_then(|idx| self.last_angles.get_mut(idx))
+        {
+            *slot = None;
+        }
         self.send_command(&format!("#{servo_id:03}PULR"));
+    }
+
+    /// 等待舵机到位:开启 `grab_poll_settle` 且 `grab_verify` 时,先等一小段启动运动窗,
+    /// 然后用 `PRAD` 主动询问实际角度,到位或堵转即刻返回;无回包或关闭轮询时等满 `max_ms`。
+    fn wait_servo_settle(
+        &mut self,
+        servo_id: i32,
+        target_angle: f32,
+        reach_tol_deg: f32,
+        max_ms: u64,
+    ) {
+        let a = config::get().arm;
+        if max_ms == 0 {
+            return;
+        }
+        if !a.grab_poll_settle || !a.grab_verify || self.port.is_none() {
+            sleep_ms(max_ms);
+            return;
+        }
+        let start = Instant::now();
+        let total = Duration::from_millis(max_ms);
+        let arm_poll_ms = ((a.grab_move_time_ms.max(0) as u64) * 55 / 100)
+            .max(150)
+            .min(max_ms);
+        sleep_ms(arm_poll_ms);
+
+        let mut prev_angle: Option<f32> = None;
+        loop {
+            let elapsed = start.elapsed();
+            if elapsed >= total {
+                return;
+            }
+            let pulse = self.read_pulse(servo_id);
+            let angle = pulse.map(|p| pulse_to_angle(p, &a));
+            match settle_step(angle, prev_angle, target_angle, reach_tol_deg, true) {
+                SettleStep::Done => return,
+                SettleStep::KeepPolling(a_now) => prev_angle = Some(a_now),
+                SettleStep::FallbackSleep => {
+                    let rem = total.saturating_sub(start.elapsed());
+                    if !rem.is_zero() {
+                        thread::sleep(rem);
+                    }
+                    return;
+                }
+            }
+            let rem = total.saturating_sub(start.elapsed());
+            if rem.is_zero() {
+                return;
+            }
+            thread::sleep(rem.min(Duration::from_millis(35)));
+        }
     }
 
     /// 跑完整条抓取序列,并返回夹爪闭合后的判定(见 [`GrabVerdict`])。
     pub fn grab(&mut self) -> GrabVerdict {
         let a = config::get().arm;
-        self.set_angle(0, a.servo0_grab, a.grab_move_time_ms);
-        self.set_angle(1, a.servo1_grab, a.grab_move_time_ms);
-        self.set_angle(2, a.id2_angle_open, a.grab_move_time_ms);
+        self.set_angle_if_changed(0, a.servo0_grab, a.grab_move_time_ms);
+        self.set_angle_if_changed(1, a.servo1_grab, a.grab_move_time_ms);
+        self.set_angle_if_changed(2, a.id2_angle_open, a.grab_move_time_ms);
         sleep_ms(a.grab_settle_pre_close_ms);
 
         self.set_angle(2, a.id2_angle_close, a.grab_move_time_ms);
-        sleep_ms(a.grab_settle_close_ms);
+        self.wait_servo_settle(CLAW_SERVO_ID, a.id2_angle_close, 4.0, a.grab_settle_close_ms);
 
-        self.set_angle(0, a.servo0_lift, a.grab_move_time_ms);
-        self.set_angle(1, a.servo1_lift, a.grab_move_time_ms);
-        sleep_ms(a.grab_settle_lift_ms);
+        self.set_angle_if_changed(0, a.servo0_lift, a.grab_move_time_ms);
+        self.set_angle_if_changed(1, a.servo1_lift, a.grab_move_time_ms);
+        self.wait_servo_settle(0, a.servo0_lift, 4.0, a.grab_settle_lift_ms);
 
         // 判定放在抬臂之后:夹爪闭合那一刻夹住不等于抬起来还在 —— 球在抬臂
         // 过程中滑落/被抖掉时,爪口会继续被夹到闭合角。闭合指令一直生效,
@@ -257,8 +385,35 @@ fn sleep_ms(ms: u64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        angle_to_pulse, claw_verdict_from_pulse, parse_position_reply, pulse_to_angle, GrabVerdict,
+        GrabVerdict, SettleStep, angle_to_pulse, claw_verdict_from_pulse, parse_position_reply,
+        pulse_to_angle, settle_step,
     };
+
+    #[test]
+    fn settle_step_finishes_early_on_arrival_or_ball_stall_and_falls_back_on_none() {
+        // 到达目标角(±4°内) → 立刻结束等待
+        assert_eq!(settle_step(Some(42.0), None, 40.0, 4.0, true), SettleStep::Done);
+        // 仍在运动中 → 继续轮询并记录当前角度
+        assert_eq!(
+            settle_step(Some(110.0), None, 40.0, 4.0, true),
+            SettleStep::KeepPolling(110.0)
+        );
+        // 夹住球堵转(停在 92.5°,变化 < 2°) → 立刻结束等待
+        assert_eq!(
+            settle_step(Some(92.5), Some(93.0), 40.0, 4.0, true),
+            SettleStep::Done
+        );
+        // 仍在大幅收拢(从 110° 走到 95°) → 继续等
+        assert_eq!(
+            settle_step(Some(95.0), Some(110.0), 40.0, 4.0, true),
+            SettleStep::KeepPolling(95.0)
+        );
+        // 固件不回 PRAD → 退回定时等待
+        assert_eq!(
+            settle_step(None, Some(95.0), 40.0, 4.0, true),
+            SettleStep::FallbackSleep
+        );
+    }
     use crate::config;
 
     #[test]

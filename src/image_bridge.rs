@@ -302,6 +302,50 @@ pub fn yuv422p_to_yuv420p_scaled(
     d_u.fill(128);
     d_v.fill(128);
 
+    // 1:1 无重采样直写快路径(最典型场景:相机 B 640x360 → 模型 640x480,
+    // 以及相机 A 640x480 → 640x480):直接逐行拷贝 Y、单趟平均相邻两行 U/V 写入目标平面,
+    // 彻底消除每帧 tmp_u/tmp_v 堆分配与二次拷贝,输出与旧双线性路径逐字节完全一致。
+    if sw == resized_w && sh == resized_h {
+        if pad_left > 0 || resized_w < dw {
+            for row in 0..dh {
+                let row_start = row * dw;
+                d_y[row_start..row_start + pad_left].fill(0);
+                d_y[row_start + pad_left + resized_w..row_start + dw].fill(0);
+            }
+        }
+        for row in 0..sh {
+            let s = row * sw;
+            let d = (pad_top + row) * dw + pad_left;
+            d_y[d..d + sw].copy_from_slice(&s_y[s..s + sw]);
+        }
+
+        let chroma_pad_top = pad_top / 2;
+        let chroma_h = resized_h / 2;
+        if pad_left > 0 || resized_w < dw {
+            for row in 0..dst_chroma_h {
+                let row_start = row * dst_chroma_w;
+                let left = pad_left / 2;
+                let right = left + resized_w / 2;
+                d_u[row_start..row_start + left].fill(128);
+                d_u[row_start + right..row_start + dst_chroma_w].fill(128);
+                d_v[row_start..row_start + left].fill(128);
+                d_v[row_start + right..row_start + dst_chroma_w].fill(128);
+            }
+        }
+        let dst_cw = resized_w / 2;
+        let dst_cx = pad_left / 2;
+        for row_pair in 0..chroma_h {
+            let s0 = row_pair * 2 * src_chroma_w;
+            let s1 = s0 + src_chroma_w;
+            let d = (chroma_pad_top + row_pair) * dst_chroma_w + dst_cx;
+            for col in 0..dst_cw {
+                d_u[d + col] = ((s_u[s0 + col] as u16 + s_u[s1 + col] as u16 + 1) / 2) as u8;
+                d_v[d + col] = ((s_v[s0 + col] as u16 + s_v[s1 + col] as u16 + 1) / 2) as u8;
+            }
+        }
+        return Ok(());
+    }
+
     scale_plane(
         s_y,
         sw,

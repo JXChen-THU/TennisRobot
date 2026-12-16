@@ -66,6 +66,10 @@ pub struct ChassisConfig {
     pub proximity_damp_min: f32,
     /// 原地转的面积阈值:area_ratio ≥ 此值时丢掉前进分量。
     pub turn_inplace_area: f32,
+    /// 极速/远分级的面积阈值:大于 0 且小于此值时用 `chase_speed_turbo`(默认 0 = 关闭)。
+    pub chase_turbo_area: f32,
+    /// 极速接近速度(默认 0 = 沿用 `chase_speed_far`,大于 0 时在极远处启用第四档高速)。
+    pub chase_speed_turbo: i32,
     /// 远/中分级的面积阈值:小于此值用 FAR 档。
     pub chase_far_area: f32,
     /// 中/近分级的面积阈值:小于此值用 MID 档。
@@ -76,6 +80,12 @@ pub struct ChassisConfig {
     pub chase_speed_mid: i32,
     /// 近处接近速度(实测能推得动整车的最低档以上)。
     pub chase_speed_near: i32,
+    /// 近处防卡死微挪速度(0 = 关闭):已居中且面积停在近区不再增长时,轻推一小步破静摩擦。
+    pub crawl_speed: i32,
+    /// 连续多少帧面积几乎不涨后触发轻推。
+    pub crawl_after_frames: i32,
+    /// 轻推持续时间(毫秒)。
+    pub crawl_ms: u64,
     /// 丢球后原地慢转搜索的速度。
     pub idle_speed: i32,
     /// 太近时的后退速度。
@@ -104,11 +114,16 @@ impl Default for ChassisConfig {
             brake_travel_margin: BRAKE_TRAVEL_MARGIN,
             proximity_damp_min: PROXIMITY_DAMP_MIN,
             turn_inplace_area: TURN_INPLACE_AREA,
+            chase_turbo_area: 0.0,
+            chase_speed_turbo: 0,
             chase_far_area: CHASE_FAR_AREA,
             chase_mid_area: CHASE_MID_AREA,
             chase_speed_far: CHASE_SPEED_FAR,
             chase_speed_mid: CHASE_SPEED_MID,
             chase_speed_near: CHASE_SPEED_NEAR,
+            crawl_speed: 0,
+            crawl_after_frames: 8,
+            crawl_ms: 110,
             idle_speed: IDLE_SPEED,
             backward_speed: BACKWARD_SPEED,
             turn_reverse: false,
@@ -315,6 +330,9 @@ pub struct ArmConfig {
     pub grab_settle_close_ms: u64,
     /// grab() 第 3 步(抬起)后的等待。
     pub grab_settle_lift_ms: u64,
+    /// 闭爪/抬臂后是否用 PRAD 主动轮询到位(默认 true:电量足提前结束、电量低自动多等,
+    /// 固件不回 PRAD 时自动回退为等满 settle 时长)。
+    pub grab_poll_settle: bool,
 }
 
 impl Default for ArmConfig {
@@ -337,6 +355,7 @@ impl Default for ArmConfig {
             grab_settle_pre_close_ms: 1500,
             grab_settle_close_ms: 1000,
             grab_settle_lift_ms: 1200,
+            grab_poll_settle: true,
         }
     }
 }
@@ -523,5 +542,22 @@ turn_pulse_speed = 33
             Config::default().grab.grab_turn_direction,
             GrabTurnDirection::Left
         );
+    }
+
+    #[test]
+    fn optimized_akars_toml_parses_cleanly() {
+        let cfg: Config = toml::from_str(include_str!("../akars.toml"))
+            .expect("akars.toml 解析失败");
+        assert!(cfg.chassis.chase_speed_turbo > cfg.chassis.chase_speed_far);
+        assert!(cfg.chassis.chase_turbo_area > 0.0);
+        assert!(cfg.chassis.chase_speed_far > cfg.chassis.chase_speed_mid);
+        assert!(cfg.chassis.chase_speed_mid > cfg.chassis.chase_speed_near);
+        assert!(cfg.chassis.crawl_speed > 0);
+        assert!(cfg.grab.lost_grace_frames >= 5);
+        assert!(cfg.arm.grab_poll_settle);
+        assert!(cfg.bucket.chase_bucket);
+        assert!(cfg.bucket.approach_speed >= 20);
+        assert!(cfg.bucket.brake_speed >= 20);
+        assert!(cfg.bucket.brake_speed <= cfg.bucket.approach_speed);
     }
 }

@@ -1,13 +1,13 @@
 use crate::arm::{Arm, GrabVerdict};
 use crate::bucket::{self, BucketOutcome};
-use crate::camera::UsbCamera;
+use crate::camera::{CameraFrame, UsbCamera};
 use crate::config;
 use crate::detector::Detection;
-use crate::image_bridge;
 use crate::motor::Motor;
-use crate::tpu::{InferTiming, InferenceConfig, ModelInputFormat, YoloModel};
+use crate::tpu::{InferTiming, InferenceConfig, YoloModel};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -107,6 +107,10 @@ impl GrabGate {
         }
 
         if self.engaged && centered {
+            if cfg.grab.grab_confirm_ms == 0 {
+                self.since = Some(now);
+                return true;
+            }
             let since = *self.since.get_or_insert(now);
             return now.duration_since(since) >= Duration::from_millis(cfg.grab.grab_confirm_ms);
         }
@@ -138,6 +142,10 @@ struct RobotState {
     steer_phase: SteerPhase,
     // 抓取状态机当前阶段。
     grab_phase: GrabPhase,
+    // 近处防卡死微挪追踪:连续停滞帧数、上次观测面积、待执行的轻推指令。
+    stall_frames: i32,
+    stall_last_area: f32,
+    pending_crawl: Option<(i32, u64)>,
     // 「抓起来 → 追蓝桶 → 放进桶」流程的状态机。
     bucket: bucket::BucketTrack,
 }
@@ -154,6 +162,9 @@ impl Default for RobotState {
             miss_count: 0,
             steer_phase: SteerPhase::Straight,
             grab_phase: GrabPhase::Idle,
+            stall_frames: 0,
+            stall_last_area: 0.0,
+            pending_crawl: None,
             bucket: bucket::BucketTrack::default(),
         }
     }
@@ -318,8 +329,174 @@ pub fn stop_requested() -> bool {
     STOP_REQUESTED.load(Ordering::SeqCst)
 }
 
+struct CaptureState {
+    ready: Option<Result<(CameraFrame, i64), String>>,
+    recycle: Option<Vec<u8>>,
+    paused: bool,
+    idle_ack: bool,
+    stop: bool,
+}
+
+/// 后台相机预取线程:在主线程做 TPU 推理与控制的同时并行抓取下一帧,
+/// 隐藏 ~7ms USB+JPU 采集延迟;阻塞抓球/盲转期间由 `pause()` 停稳,避免争抢总线。
+struct CameraStream {
+    shared: Arc<(Mutex<CaptureState>, Condvar, Condvar)>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl CameraStream {
+    fn spawn(mut camera: UsbCamera) -> Self {
+        let shared = Arc::new((
+            Mutex::new(CaptureState {
+                ready: None,
+                recycle: None,
+                paused: false,
+                idle_ack: false,
+                stop: false,
+            }),
+            Condvar::new(), // worker_cv
+            Condvar::new(), // caller_cv
+        ));
+        let worker_shared = Arc::clone(&shared);
+        let handle = thread::Builder::new()
+            .name("akars-cam".into())
+            .spawn(move || {
+                let (lock, worker_cv, caller_cv) = &*worker_shared;
+                loop {
+                    let mut buf = {
+                        let mut st = lock.lock().unwrap();
+                        while !st.stop && (st.paused || st.ready.is_some()) {
+                            if st.paused && !st.idle_ack {
+                                st.idle_ack = true;
+                                caller_cv.notify_all();
+                            }
+                            st = worker_cv.wait(st).unwrap();
+                        }
+                        if st.stop {
+                            return;
+                        }
+                        st.recycle.take().unwrap_or_default()
+                    };
+
+                    let t0 = Instant::now();
+                    let res = camera.get_frame_into(&mut buf);
+                    let capture_us = t0.elapsed().as_micros() as i64;
+
+                    let mut st = lock.lock().unwrap();
+                    if st.stop {
+                        return;
+                    }
+                    if st.paused {
+                        st.recycle = Some(buf);
+                        st.ready = None;
+                        st.idle_ack = true;
+                        caller_cv.notify_all();
+                        continue;
+                    }
+                    match res {
+                        Ok((width, height)) => {
+                            st.ready = Some(Ok((
+                                CameraFrame {
+                                    pixels: buf,
+                                    width,
+                                    height,
+                                },
+                                capture_us,
+                            )));
+                        }
+                        Err(err) => {
+                            st.recycle = Some(buf);
+                            st.ready = Some(Err(err.to_string()));
+                        }
+                    }
+                    caller_cv.notify_one();
+                }
+            })
+            .expect("failed to spawn camera capture thread");
+
+        Self {
+            shared,
+            handle: Some(handle),
+        }
+    }
+
+    /// 取出最新一帧(阻塞等到后台线程交付),并立刻唤醒后台线程去抓下一帧。
+    fn take_frame(&mut self) -> Result<(CameraFrame, i64), String> {
+        let (lock, worker_cv, caller_cv) = &*self.shared;
+        let mut st = lock.lock().unwrap();
+        worker_cv.notify_one();
+        while st.ready.is_none() && !st.stop {
+            st = caller_cv.wait(st).unwrap();
+        }
+        if st.stop {
+            return Err("camera stream stopped".to_string());
+        }
+        let item = st.ready.take();
+        // 拿走当前帧后立刻触发下一帧采集,与主线程的预处理/TPU 推理重叠。
+        if !st.paused {
+            worker_cv.notify_one();
+        }
+        item.unwrap_or_else(|| Err("empty camera frame".to_string()))
+    }
+
+    fn recycle(&mut self, pixels: Vec<u8>) {
+        let (lock, worker_cv, _) = &*self.shared;
+        let mut st = lock.lock().unwrap();
+        if st.recycle.is_none() {
+            st.recycle = Some(pixels);
+            if !st.paused {
+                worker_cv.notify_one();
+            }
+        }
+    }
+
+    /// 暂停后台抓帧并等待正在进行的 ioctl 结束,同时丢弃旧的预取帧。
+    fn pause(&mut self) {
+        let (lock, worker_cv, caller_cv) = &*self.shared;
+        let mut st = lock.lock().unwrap();
+        if st.paused && st.idle_ack {
+            return;
+        }
+        st.paused = true;
+        st.idle_ack = false;
+        st.ready = None;
+        worker_cv.notify_all();
+        while !st.idle_ack && !st.stop {
+            st = caller_cv.wait(st).unwrap();
+        }
+    }
+
+    /// 恢复后台预取(在恢复追球或切入追桶前调用)。
+    fn resume(&mut self) {
+        let (lock, worker_cv, _) = &*self.shared;
+        let mut st = lock.lock().unwrap();
+        if st.paused {
+            st.paused = false;
+            st.idle_ack = false;
+            st.ready = None;
+            worker_cv.notify_all();
+        }
+    }
+}
+
+impl Drop for CameraStream {
+    fn drop(&mut self) {
+        let (lock, worker_cv, caller_cv) = &*self.shared;
+        {
+            let mut st = lock.lock().unwrap();
+            st.stop = true;
+            st.paused = false;
+            worker_cv.notify_all();
+            caller_cv.notify_all();
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 pub fn run_tennis_hunter(
-    mut camera: UsbCamera,
+    camera: UsbCamera,
     mut model: YoloModel,
     mut motor: Motor,
     mut arm: Arm,
@@ -340,10 +517,11 @@ pub fn run_tennis_hunter(
         motor.standby();
         return;
     }
-    eprintln!("[tpu] model input format: {input_format:?}");
-    let mut input_buffer = vec![0u8; input_len];
+    eprintln!("[tpu] model input format: {input_format:?} ({model_w}x{model_h})");
 
     arm.grab_pos();
+    let mut camera_stream = CameraStream::spawn(camera);
+    let verbose_frame = frame_log();
 
     // 一直跑到收到 SIGINT/SIGTERM 为止:调用方传入的帧数上限不再生效。
     while !stop_requested() {
@@ -351,16 +529,14 @@ pub fn run_tennis_hunter(
 
         // ── 桶流程进行中:独占一帧跑桶色检测(不推理),由 robot.bucket.is_active() 触发。
         if robot.bucket.is_active() {
-            let bucket_start = Instant::now();
-            let frame = match camera.get_frame() {
-                Ok(frame) => frame,
+            let (frame, capture_us) = match camera_stream.take_frame() {
+                Ok(res) => res,
                 Err(err) => {
                     eprintln!("[bucket] frame failed: {err}");
-                    sleep_us(100_000);
+                    sleep_us(25_000);
                     continue;
                 }
             };
-            let capture_us = bucket_start.elapsed().as_micros() as i64;
             let control_start = Instant::now();
             let outcome = robot.bucket.step(
                 bucket::FrameView {
@@ -374,29 +550,25 @@ pub fn run_tennis_hunter(
                 Instant::now(),
             );
             let control_time = control_start.elapsed();
-            eprintln!(
-                "[time] frame={} capture={:.1} ms [bucket]",
-                frame_idx,
-                capture_us as f32 / 1000.0
-            );
-            let frame_time = Duration::from_micros(capture_us.max(0) as u64) + control_time;
+            camera_stream.recycle(frame.pixels);
+
+            let frame_time = control_time;
             total_time += frame_time;
             frame_count += 1;
-            let fps = if frame_time.as_secs_f32() > 0.0 {
-                1.0 / frame_time.as_secs_f32()
-            } else {
-                0.0
-            };
-            let avg_fps = if total_time.as_secs_f32() > 0.0 {
-                frame_count as f32 / total_time.as_secs_f32()
-            } else {
-                0.0
-            };
-            eprintln!(
-                "[FPS] {fps:.2} avg: {avg_fps:.2} ({:.1}ms, control={:.1}ms)",
-                frame_time.as_secs_f32() * 1000.0,
-                control_time.as_secs_f32() * 1000.0
-            );
+            if verbose_frame || frame_idx.is_multiple_of(30) {
+                let avg_fps = if total_time.as_secs_f32() > 0.0 {
+                    frame_count as f32 / total_time.as_secs_f32()
+                } else {
+                    0.0
+                };
+                eprintln!(
+                    "[bucket] frame={} cap={:.1}ms ctrl={:.1}ms avg_fps={:.1}",
+                    frame_idx,
+                    capture_us as f32 / 1000.0,
+                    control_time.as_secs_f32() * 1000.0,
+                    avg_fps
+                );
+            }
 
             if outcome == BucketOutcome::Finished {
                 prev_offset = None;
@@ -410,68 +582,23 @@ pub fn run_tennis_hunter(
             continue;
         }
 
-        // ── 取帧:内核 ioctl 4 返回 YUV422 planar(I422),用户态转换后喂张量。
-        let capture_start = Instant::now();
-        let frame = match camera.get_frame() {
-            Ok(frame) => frame,
+        // ── 取帧:后台线程已提前抓取最新 I422 帧,此处几乎零等待。
+        let (frame, capture_us) = match camera_stream.take_frame() {
+            Ok(res) => res,
             Err(err) => {
                 eprintln!("[camera] failed to get frame: {err}");
-                sleep_us(100_000);
+                sleep_us(25_000);
                 continue;
             }
         };
-        let capture_us = capture_start.elapsed().as_micros() as i64;
-
-        let preprocess_start = Instant::now();
-        let preprocess_result = match input_format {
-            ModelInputFormat::RgbPlanar => image_bridge::yuv422p_to_rgb_planar(
-                &frame.pixels,
-                &mut input_buffer,
-                model_w,
-                model_h,
-            ),
-            ModelInputFormat::Yuv420Planar => image_bridge::yuv422p_to_yuv420p_scaled(
-                &frame.pixels,
-                &mut input_buffer,
-                frame.width as i32,
-                frame.height as i32,
-                model_w,
-                model_h,
-            ),
-            ModelInputFormat::YuvNv12 => {
-                image_bridge::yuv422p_to_nv12(&frame.pixels, &mut input_buffer, model_w, model_h)
-            }
-            ModelInputFormat::YuvNv21 => {
-                image_bridge::yuv422p_to_nv21(&frame.pixels, &mut input_buffer, model_w, model_h)
-            }
-        };
-        if let Err(err) = preprocess_result {
-            eprintln!("[pre] YUV preprocess failed: {err}");
-            continue;
-        }
-        let preprocess_us = preprocess_start.elapsed().as_micros() as i64;
 
         let image_w = frame.width as i32;
         let image_h = frame.height as i32;
         let mut timing = InferTiming::default();
-        let inference_result = match input_format {
-            ModelInputFormat::RgbPlanar => model.infer_rgb_planar_timed(
-                &input_buffer,
-                image_w,
-                image_h,
-                config.inference,
-                Some(&mut timing),
-            ),
-            ModelInputFormat::Yuv420Planar
-            | ModelInputFormat::YuvNv12
-            | ModelInputFormat::YuvNv21 => model.infer_yuv420_timed(
-                &input_buffer,
-                image_w,
-                image_h,
-                config.inference,
-                Some(&mut timing),
-            ),
-        };
+        // 零中间缓冲直通推理:I422 直接转换进 TPU 输入张量 + 零分配原始张量后处理。
+        let inference_result =
+            model.infer_i422_timed(&frame, config.inference, Some(&mut timing));
+        camera_stream.recycle(frame.pixels);
 
         let detections = match inference_result {
             Ok(detections) => detections,
@@ -480,15 +607,6 @@ pub fn run_tennis_hunter(
                 continue;
             }
         };
-
-        eprintln!(
-            "[time] frame={} capture={:.1} pre={:.1} fwd={:.1} post={:.1} ms",
-            frame_idx,
-            capture_us as f32 / 1000.0,
-            preprocess_us as f32 / 1000.0,
-            timing.forward_us as f32 / 1000.0,
-            timing.postprocess_us as f32 / 1000.0,
-        );
 
         let control_start = Instant::now();
         prev_offset = handle_detections(
@@ -501,30 +619,68 @@ pub fn run_tennis_hunter(
             &mut arm,
         );
 
+        // 近处因地面摩擦停滞时的柔和防卡死微挪:暂停相机线程,轻推一小步后立即刹停。
+        if let Some((crawl_speed, crawl_ms)) = robot.pending_crawl.take() {
+            eprintln!(
+                "[crawl] stalled near the ball (area={:.3}) -> gentle nudge at {crawl_speed} for {crawl_ms}ms",
+                robot.gate.ema
+            );
+            camera_stream.pause();
+            drive_for(&mut motor, crawl_speed, crawl_speed, crawl_ms);
+            motor.brake();
+            camera_stream.resume();
+        }
+
+        // 阻塞抓球/盲转期间暂停相机采集线程,避免与舵机串口争抢资源;
+        // 回到观测窗(BackoffSettle)或回追球/进追桶(Idle)时立刻恢复预取。
+        if matches!(robot.grab_phase, GrabPhase::Backoff | GrabPhase::Turn) {
+            camera_stream.pause();
+            advance_grab(&mut robot, &mut motor, &mut arm, bucket_enabled());
+            if matches!(robot.grab_phase, GrabPhase::Backoff | GrabPhase::Turn) {
+                advance_grab(&mut robot, &mut motor, &mut arm, bucket_enabled());
+            }
+            if !matches!(robot.grab_phase, GrabPhase::Backoff | GrabPhase::Turn) {
+                camera_stream.resume();
+            }
+        } else if !matches!(robot.grab_phase, GrabPhase::Idle) {
+            advance_grab(&mut robot, &mut motor, &mut arm, bucket_enabled());
+            if matches!(robot.grab_phase, GrabPhase::Backoff | GrabPhase::Turn) {
+                camera_stream.pause();
+                advance_grab(&mut robot, &mut motor, &mut arm, bucket_enabled());
+                if !matches!(robot.grab_phase, GrabPhase::Backoff | GrabPhase::Turn) {
+                    camera_stream.resume();
+                }
+            } else if matches!(robot.grab_phase, GrabPhase::Idle) {
+                camera_stream.resume();
+            }
+        }
+
         let control_time = control_start.elapsed();
         let frame_time = Duration::from_micros(
-            capture_us.max(0) as u64
-                + preprocess_us.max(0) as u64
+            timing.preprocess_us.max(0) as u64
                 + timing.forward_us.max(0) as u64
                 + timing.postprocess_us.max(0) as u64,
         ) + control_time;
         total_time += frame_time;
         frame_count += 1;
-        let fps = if frame_time.as_secs_f32() > 0.0 {
-            1.0 / frame_time.as_secs_f32()
-        } else {
-            0.0
-        };
-        let avg_fps = if total_time.as_secs_f32() > 0.0 {
-            frame_count as f32 / total_time.as_secs_f32()
-        } else {
-            0.0
-        };
-        eprintln!(
-            "[FPS] {fps:.2} avg: {avg_fps:.2} ({:.1}ms, control={:.1}ms)",
-            frame_time.as_secs_f32() * 1000.0,
-            control_time.as_secs_f32() * 1000.0
-        );
+
+        if verbose_frame || frame_idx.is_multiple_of(30) {
+            let avg_fps = if total_time.as_secs_f32() > 0.0 {
+                frame_count as f32 / total_time.as_secs_f32()
+            } else {
+                0.0
+            };
+            eprintln!(
+                "[perf] frame={} cap={:.1} pre={:.1} fwd={:.1} post={:.1} ctrl={:.1}ms avg_fps={:.1}",
+                frame_idx,
+                capture_us as f32 / 1000.0,
+                timing.preprocess_us as f32 / 1000.0,
+                timing.forward_us as f32 / 1000.0,
+                timing.postprocess_us as f32 / 1000.0,
+                control_time.as_secs_f32() * 1000.0,
+                avg_fps
+            );
+        }
     }
 
     motor.standby();
@@ -545,15 +701,12 @@ fn ball_area_ratio(best: &Detection, image_w: i32, image_h: i32) -> f32 {
     (best.bbox.w * best.bbox.h) / image_area
 }
 
-/// 球框底边是否已贴出画面底边(球出镜头)。触球近距离下框底碰到画面边缘,
-/// 面积被裁剪后不再满足 1/z²,距离读数失真且只能单调偏大,是"贴脸"的硬信号。
-/// 两路信号取并:①框底贴到画面底边余量线;②框被削矮(w−h 超过长宽差阈值,
-/// 球是刚体球、正常成像 w≈h,只有底部出画才会拉开这个差)。
+/// 球框底边是否真的顶出画面底边(贴脸出镜头)。
+/// 不再使用易受俯角相机透视影响的 `w - h > 20` 长宽差判定(实测俯角下正常球框也会偏扁,
+/// 会导致车在球前反复触发倒车-放弃-再冲的死循环),只以框底真正贴紧画面下沿为准。
 fn ball_bottom_clipped(best: &Detection, image_h: i32) -> bool {
     let y2 = best.bbox.y + best.bbox.h / 2.0;
-    let touches_bottom = y2 >= image_h as f32 - BOTTOM_CLIP_PX;
-    let aspect_squashed = best.bbox.w - best.bbox.h > BOTTOM_CLIP_ASPECT_PX;
-    touches_bottom || aspect_squashed
+    y2 >= image_h as f32 - 2.0
 }
 
 /// 处理一帧检测,返回这一帧的居中偏差(没看到球时 None,留给下一帧算行程量)。
@@ -564,12 +717,12 @@ fn handle_detections(
     prev_offset: Option<i32>,
     robot: &mut RobotState,
     motor: &mut Motor,
-    arm: &mut Arm,
+    _arm: &mut Arm,
 ) -> Option<i32> {
     let cfg = config::get();
 
-    // 抓取序列进行中:主循环照常取帧/推理/打日志,这里只按时间戳推进各阶段;
-    // 但每帧仍观测面积 —— Backoff 到期的闭环复判要用(只测量,不转向)。
+    // 抓取序列进行中:每帧持续观测面积(供 BackoffSettle 到期复判),
+    // 阶段推进由主循环在暂停/恢复后台相机线程后统一调用 advance_grab。
     if !matches!(robot.grab_phase, GrabPhase::Idle) {
         if let Some(b) = best_ball(detections) {
             robot.ball_clipped = ball_bottom_clipped(b, image_h);
@@ -584,7 +737,6 @@ fn handle_detections(
         } else {
             robot.ball_clipped = false;
         }
-        advance_grab(robot, motor, arm, bucket_enabled());
         return None;
     }
 
@@ -632,10 +784,12 @@ fn handle_detections(
     robot.area_ratio = area_ratio;
     robot.ball_cx = ball_cx;
 
-    eprintln!(
-        "[detect] area={area_ratio:.3} ema={:.3} cx={ball_cx} conf={:.3} engaged={} centered={centered}",
-        robot.gate.ema, best.score, robot.gate.engaged
-    );
+    if frame_log() {
+        eprintln!(
+            "[detect] area={area_ratio:.3} ema={:.3} cx={ball_cx} conf={:.3} engaged={} centered={centered}",
+            robot.gate.ema, best.score, robot.gate.engaged
+        );
+    }
 
     // 球底出镜头 = 面积读数失真的贴脸区,和"太近"同义。复用既有的分段
     // Backoff 脉冲后退,不另设连续倒车机制。只拦未 engage 的逼近:已 engage
@@ -653,11 +807,17 @@ fn handle_detections(
         return Some(offset);
     }
 
-    // 确认驻留:时间窗到点才交接抓取状态机,单帧抖动由 EMA+滞回吸收,
-    // 不再像旧硬计数那样被一帧清零。驻留期间主动刹车:CMD_STOP 会滑行,
-    // 过冲随入停速度和地面摩擦漂,是"同阈值距离却飘"的主项之一。
-    let fired = robot.gate.step(centered, &cfg, Instant::now());
-    if robot.gate.engaged && centered {
+    // 近距离放宽居中容差:球已到车头正前方(area ≥ grab_area*0.8)时允许 ±80px 内直接刹停下爪,
+    // 避免在最后 2cm 反复左右微调耽误抓球(盲转微调本就会补偿爪子偏心)。
+    let grab_ready_centered = if area_ratio >= cfg.grab.grab_area * 0.8 {
+        offset.abs() <= center_margin.max(scaled_px(80, image_w))
+    } else {
+        centered
+    };
+
+    // 确认驻留:grab_confirm_ms == 0 时当帧立即刹停并下爪抓球。
+    let fired = robot.gate.step(grab_ready_centered, &cfg, Instant::now());
+    if robot.gate.engaged && grab_ready_centered {
         robot.status = RobotStatus::GrabTennis;
         robot.steer_phase = SteerPhase::Straight; // 已站定,滞环状态跟着复位
         motor.brake();
@@ -668,6 +828,33 @@ fn handle_detections(
     }
 
     robot.status = RobotStatus::ChaseTennis;
+
+    // 近处柔和防卡死微挪检测:对准了且已进入近区(0.18..grab_area)但连续数帧面积不涨,
+    // 说明被地面静摩擦顶住,安排一次短促轻推+硬刹,直接送进抓球触发线。
+    let crawl_cfg = cfg.chassis;
+    if grab_ready_centered
+        && !robot.gate.engaged
+        && area_ratio >= 0.18
+        && area_ratio < cfg.grab.grab_area
+        && crawl_cfg.crawl_speed > 0
+        && crawl_cfg.crawl_after_frames > 0
+        && crawl_cfg.crawl_ms > 0
+    {
+        if (area_ratio - robot.stall_last_area).abs() < 0.015 {
+            robot.stall_frames += 1;
+            if robot.stall_frames >= crawl_cfg.crawl_after_frames {
+                robot.pending_crawl = Some((crawl_cfg.crawl_speed, crawl_cfg.crawl_ms));
+                robot.stall_frames = 0;
+            }
+        } else {
+            robot.stall_last_area = area_ratio;
+            robot.stall_frames = 0;
+        }
+    } else {
+        robot.stall_frames = 0;
+        robot.stall_last_area = area_ratio;
+    }
+
     // servo_step 吃的是 ema;engage 后直线段停前进(见 straight_forward)。
     servo_step(
         offset,
@@ -792,6 +979,12 @@ fn servo_log() -> bool {
     std::env::var("AKARS_SERVO_LOG").is_ok()
 }
 
+/// 调参开关:AKARS_FRAME_LOG=1 时每帧打印详细耗时与检测日志(默认关,省 I/O 开销;
+/// 默认每 30 帧打一条汇总,阶段切换/抓取/放桶日志始终保留)。
+fn frame_log() -> bool {
+    std::env::var("AKARS_FRAME_LOG").is_ok()
+}
+
 /// 功能开关：「抓起来 → 追桶 → 放进桶」流程，由配置文件
 /// `[bucket] chase_bucket` 决定（缺省开）；临时调试还可用 `AKARS_NO_BUCKET`
 /// 环境变量强制关掉，不必改卡上的配置。
@@ -880,12 +1073,17 @@ fn brake_scale(offset: i32, prev_offset: Option<i32>) -> f32 {
     ((room - travel) / (travel * (margin - 1.0))).clamp(0.0, 1.0)
 }
 
-/// 接近速度分级:远处快跑,近了减速。进入抓取距离(≥ GRAB_AREA)后返回 0,
-/// 那时只该对准、不该再往前顶。
+/// 接近速度分级:极远(可选第四档 turbo) → 远 → 中 → 近平滑减速。
+/// 进入抓取距离(≥ GRAB_AREA)后返回 0,那时只该对准、不该再往前顶。
 fn approach_speed(area_ratio: f32) -> i32 {
     let cfg = config::get();
     if area_ratio >= cfg.grab.grab_area {
         0
+    } else if cfg.chassis.chase_turbo_area > 0.0
+        && cfg.chassis.chase_speed_turbo > 0
+        && area_ratio < cfg.chassis.chase_turbo_area
+    {
+        cfg.chassis.chase_speed_turbo
     } else if area_ratio < cfg.chassis.chase_far_area {
         cfg.chassis.chase_speed_far
     } else if area_ratio < cfg.chassis.chase_mid_area {
@@ -898,7 +1096,7 @@ fn approach_speed(area_ratio: f32) -> i32 {
 /// 后退脉冲结束后的静止观测窗(ms):车已刹停,等抓取序列期间持续观测的
 /// EMA 吃进几帧新读数再复判。没有这段窗,复判用的还是后退前的贴脸读数,
 /// 就会一段接一段无限退。
-const BACKOFF_SETTLE_MS: u64 = 200;
+const BACKOFF_SETTLE_MS: u64 = 100;
 
 /// 一段后退脉冲:墙钟定时跑满 `grab_backoff_ms`,结束立即刹车。
 ///
@@ -927,9 +1125,12 @@ fn start_grab(robot: &mut RobotState, area_ratio: f32) {
     robot.steer_phase = SteerPhase::Straight;
 
     if area_ratio >= cfg.grab.grab_area_max {
-        eprintln!("[grab] too close, backing up first");
+        eprintln!(
+            "[grab] too close (ema={area_ratio:.3}), quick backoff before grab"
+        );
         robot.grab_phase = GrabPhase::Backoff;
     } else {
+        eprintln!("[grab] in position (ema={area_ratio:.3}) -> stop & grab now");
         robot.grab_phase = GrabPhase::Turn;
     }
 }
@@ -985,15 +1186,12 @@ enum BackoffNext {
 }
 
 fn backoff_next(area: f32, clipped: bool, cfg: &config::Config, retries: u32) -> BackoffNext {
-    // 裁切区里面积被钉在饱和值附近不再变化,ema 可能远低于 grab_area_max;
-    // 所以"球底出镜头"单独就是"仍然太近",与面积判定取并。
+    // 只有真的顶在底边或远超上限时才再退一段;退完后只要球还在车头前(area >= 0.12 且未贴底),
+    // 就直接进 Turn 抓球,彻底杜绝"退到 0.25 < grab_area → 放弃 → 再冲 → 再退"的前后突进死循环。
     let too_close = area >= cfg.grab.grab_area_max || clipped;
     if too_close && retries < GRAB_BACKOFF_RETRY_MAX {
         BackoffNext::ReBackoff
-    } else if too_close {
-        // 重试封顶仍贴脸:盲转硬抓比放弃危险得多,回追球重新平滑逼近。
-        BackoffNext::Abort
-    } else if area < cfg.grab.grab_area {
+    } else if area < 0.12 && !clipped {
         BackoffNext::Abort
     } else {
         BackoffNext::Turn
@@ -1827,16 +2025,16 @@ mod tests {
         assert_eq!(straight_forward(0.10, true), 0);
     }
 
-    /// Backoff 到期的复判决策表:仍太近(面积达上限或球底出镜头)→再退
-    /// (有重试上限),退过头/封顶仍贴脸→取消,落在带内→盲转。
+    /// Backoff 到期的复判决策表:仍太近(面积达上限或球底出镜头)→再退,
+    /// 退完后只要球仍在车头前(area ≥ 0.12 且未贴底)就直接进 Turn 抓球,绝不放弃回冲造成前后突进。
     #[test]
     fn backoff_next_decision_table() {
         let cfg = gate_cfg(); // area=0.30, max=0.35
         assert_eq!(backoff_next(0.42, false, &cfg, 0), BackoffNext::ReBackoff);
         assert_eq!(
             backoff_next(0.42, false, &cfg, GRAB_BACKOFF_RETRY_MAX),
-            BackoffNext::Abort,
-            "重试封顶仍太近:回追球重新逼近,不盲抓"
+            BackoffNext::Turn,
+            "退完后只要没丢球就直接下爪抓,不再无限前后突进"
         );
         assert_eq!(
             backoff_next(0.10, true, &cfg, 0),
@@ -1845,23 +2043,23 @@ mod tests {
         );
         assert_eq!(
             backoff_next(0.10, true, &cfg, GRAB_BACKOFF_RETRY_MAX),
-            BackoffNext::Abort,
-            "封顶后仍贴脸也不得硬抓"
+            BackoffNext::Turn,
+            "已退过两次后直接出手抓球,避免原地反复抽搐"
         );
         assert_eq!(backoff_next(0.32, false, &cfg, 0), BackoffNext::Turn);
         assert_eq!(
-            backoff_next(0.25, false, &cfg, 0),
-            BackoffNext::Abort,
-            "退过头应回追球重新逼近"
+            backoff_next(0.22, false, &cfg, 0),
+            BackoffNext::Turn,
+            "从贴脸退一步到 0.22 时球仍在车头前,应立刻下爪而不是放弃回冲"
         );
         assert_eq!(
-            backoff_next(0.0, false, &cfg, 0),
+            backoff_next(0.05, false, &cfg, 0),
             BackoffNext::Abort,
-            "没看到球(未观测)不得硬抓"
+            "球已远离(<0.12)才放弃重来"
         );
     }
 
-    /// 球底贴出画面底边即判裁切;余量 BOTTOM_CLIP_PX 内算贴边。
+    /// 球底真正顶到画面底边(≤2px)才算贴脸裁切;离底边还有余量一律不算,防止误倒车。
     #[test]
     fn ball_bottom_clipped_boundary() {
         let mut d = Detection {
@@ -1875,56 +2073,39 @@ mod tests {
         }; // y2 = 300
         assert!(
             !ball_bottom_clipped(&d, 360),
-            "框底远离底边、长宽等形不算裁切"
+            "框底远离底边不算裁切"
         );
-        d.bbox.y = 208.0; // y2 = 358 = 360 - BOTTOM_CLIP_PX
-        assert!(ball_bottom_clipped(&d, 360), "贴到余量线即算裁切");
-        d.bbox.y = 207.0; // y2 = 357 < 358
-        assert!(ball_bottom_clipped(&d, 360), "探进余量线以内同样算裁切");
-        d.bbox.y = 205.0; // y2 = 355,距底边 5px > 4px 余量
+        d.bbox.y = 209.0; // y2 = 359 >= 358
+        assert!(ball_bottom_clipped(&d, 360), "顶到画面最底边才算裁切");
+        d.bbox.y = 205.0; // y2 = 355,离底边 5px
         assert!(
             !ball_bottom_clipped(&d, 360),
-            "余量外不判裁切,避免边缘抖动误触发"
+            "余量外不判裁切,避免边缘抖动误触发倒车"
         );
     }
 
-    /// 长宽差信号:框被削矮(w−h 超 20px)时即使没贴到画面底边也算出镜头;
-    /// 实测锚点:全框 303×295(差 8)不触发,裁切帧 395×339(差 56)触发。
+    /// 俯角相机下完整球框也会偏扁(w > h),未贴底边时绝不能误触发倒车!
     #[test]
     fn ball_clipped_by_aspect_distortion() {
         let mut d = Detection {
             bbox: Box2d {
                 x: 320.0,
-                y: 132.5,
-                w: 303.0,
-                h: 295.0,
+                y: 150.0,
+                w: 300.0,
+                h: 240.0,
             },
             ..Detection::default()
-        }; // y2 = 280,armtest 最佳爪位,完整在框内
+        }; // y2 = 270,完整在画面内但俯角偏扁(w-h=60)
         assert!(
             !ball_bottom_clipped(&d, 360),
-            "全框贴脸(差 8px)不该误触裁切判定"
+            "未贴底边的偏扁框绝不能误判成出画并触发倒车"
         );
         d.bbox = Box2d {
             x: 320.0,
-            y: 150.0,
-            w: 395.0,
-            h: 339.0,
-        }; // y2 = 319,未贴底边,但 w−h = 56 > 20
-        assert!(ball_bottom_clipped(&d, 360), "削矮畸变单独构成出镜头判定");
-        d.bbox = Box2d {
-            x: 320.0,
-            y: 150.0,
-            w: 300.0,
-            h: 279.0,
-        }; // w−h = 21,刚过阈值
-        assert!(ball_bottom_clipped(&d, 360));
-        d.bbox = Box2d {
-            x: 320.0,
-            y: 150.0,
-            w: 300.0,
-            h: 281.0,
-        }; // w−h = 19,阈值内不触发
-        assert!(!ball_bottom_clipped(&d, 360));
+            y: 185.0,
+            w: 340.0,
+            h: 350.0,
+        }; // y2 = 360,真正顶出底边
+        assert!(ball_bottom_clipped(&d, 360), "真正顶到底边才触发后退");
     }
 }

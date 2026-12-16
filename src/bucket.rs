@@ -808,8 +808,8 @@ impl BucketTrack {
                     Some(r) => {
                         self.confirm += 1;
                         self.lost = 0;
-                        // 确认期内站定不动，别边转边确认。
-                        motor.standby();
+                        // 确认期内主动硬刹站定(比 standby 滑行更稳,高速找桶也不会甩过头)。
+                        motor.brake();
                         if self.confirm >= cfg.confirm_frames {
                             self.phase = BucketPhase::Approaching;
                             self.confirm = 0;
@@ -848,10 +848,10 @@ impl BucketTrack {
                         if self.lost > cfg.lost_frames {
                             self.phase = BucketPhase::Find;
                             self.confirm = 0;
-                            motor.standby();
+                            motor.brake();
                         } else {
-                            // 短暂丢失：站住等它回来，别接着往前冲。
-                            motor.standby();
+                            // 短暂丢失：主动刹住等它回来，别靠惯性往前滑。
+                            motor.brake();
                         }
                         if bucket_log() {
                             eprintln!("[bucket] approach: lost {}/{}", self.lost, cfg.lost_frames);

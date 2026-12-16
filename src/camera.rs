@@ -1,13 +1,19 @@
+#[cfg(unix)]
 use crate::linux;
 use std::fs::File;
 use std::io;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+#[cfg(unix)]
 const CVI_CAMERA_IOCTL_INIT: u64 = 1;
+#[cfg(unix)]
 const CVI_CAMERA_IOCTL_GET_INFO: u64 = 2;
 // cmd 4: kernel returns a raw YUV422 planar (I422) frame instead of MJPEG.
+#[cfg(unix)]
 const CVI_CAMERA_IOCTL_GET_FRAME: u64 = 4;
 // I422 (YUV422 planar) frame layout: full-size Y plane + U and V planes each
 // subsampled horizontally (w/2 × h), i.e. `width * height * 2` bytes.
@@ -19,6 +25,7 @@ const YUV_BYTES_PER_PIXEL: usize = 2;
 const JPEG_MARKER_START: [u8; 2] = [0xFF, 0xD8];
 const JPEG_MARKER_END: [u8; 2] = [0xFF, 0xD9];
 
+#[cfg(unix)]
 #[repr(C, packed)]
 #[derive(Clone, Copy, Default)]
 struct RawCameraInfo {
@@ -36,6 +43,7 @@ pub struct CameraInfo {
     pub connected: bool,
 }
 
+#[cfg(unix)]
 impl RawCameraInfo {
     fn unpack(&self) -> CameraInfo {
         let width = unsafe { std::ptr::addr_of!(self.width).read_unaligned() };
@@ -68,11 +76,15 @@ pub struct CameraFrame {
 }
 
 pub struct UsbCamera {
+    #[allow(dead_code)]
     file: File,
     info: CameraInfo,
+    /// 复用帧缓冲区,避免每帧 460KB~614KB 的 mmap/零填充/munmap 分配。
+    buffer: Vec<u8>,
 }
 
 impl UsbCamera {
+    #[cfg(unix)]
     pub fn open<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -102,18 +114,29 @@ impl UsbCamera {
             );
         }
 
-        Ok(Self { file, info })
+        let expected = info.width as usize * info.height as usize * YUV_BYTES_PER_PIXEL;
+        Ok(Self {
+            file,
+            info,
+            buffer: vec![0u8; expected],
+        })
+    }
+
+    #[cfg(not(unix))]
+    pub fn open<P: AsRef<Path>>(_path: P) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "USB camera requires a Unix target",
+        ))
     }
 
     pub fn info(&self) -> CameraInfo {
         self.info
     }
 
-    pub fn get_frame(&mut self) -> io::Result<CameraFrame> {
-        // Size the buffer from the negotiated resolution reported at open time.
-        // The kernel decodes MJPEG to I422 (`width * height * 2` bytes) at that
-        // resolution, so a 640×480 camera keeps the old 614400-byte path while a
-        // 640×360 camera (no 640×480 mode) gets a correctly-sized 460800-byte frame.
+    /// 将一帧 I422 原始数据直接读入调用方提供的 `dst` 缓冲区(自动按协商分辨率复用容量),
+    /// 返回 `(width, height)`。整个热路径零堆分配、零额外 memcpy。
+    pub fn get_frame_into(&mut self, dst: &mut Vec<u8>) -> io::Result<(u16, u16)> {
         let width = self.info.width as usize;
         let height = self.info.height as usize;
         let expected = width * height * YUV_BYTES_PER_PIXEL;
@@ -123,40 +146,64 @@ impl UsbCamera {
                 "camera reported a zero-sized frame",
             ));
         }
+        if dst.len() != expected {
+            dst.resize(expected, 0);
+        }
+        self.read_frame_into_ptr(dst.as_mut_ptr(), expected)?;
+        Ok((self.info.width, self.info.height))
+    }
 
-        let mut buffer = vec![0u8; expected];
+    pub fn get_frame(&mut self) -> io::Result<CameraFrame> {
+        let mut pixels = std::mem::take(&mut self.buffer);
+        let res = self.get_frame_into(&mut pixels);
+        match res {
+            Ok(_) => {
+                // 把上一帧换回来的缓冲留给下次(若调用方保留了 pixels,下次自动按需补齐)
+                Ok(CameraFrame {
+                    pixels,
+                    width: self.info.width,
+                    height: self.info.height,
+                })
+            }
+            Err(err) => {
+                self.buffer = pixels;
+                Err(err)
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn read_frame_into_ptr(&self, ptr: *mut u8, expected: usize) -> io::Result<()> {
         let ret = unsafe {
             linux::ioctl(
                 self.file.as_raw_fd(),
                 CVI_CAMERA_IOCTL_GET_FRAME as _,
-                buffer.as_mut_ptr(),
+                ptr,
             )
         };
         if ret < 0 {
             return Err(io::Error::last_os_error());
         }
-
-        // eprintln!("[camera] ioctl returned {ret} bytes");
-        // The kernel may signal success with 0 or report the byte count; either
-        // way we expect one full I422 frame in the buffer.
         let size = ret as usize;
-
         if size != 0 && size < expected {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "camera returned a short YUV frame",
             ));
         }
-        buffer.truncate(expected);
+        Ok(())
+    }
 
-        Ok(CameraFrame {
-            pixels: buffer,
-            width: self.info.width,
-            height: self.info.height,
-        })
+    #[cfg(not(unix))]
+    fn read_frame_into_ptr(&self, _ptr: *mut u8, _expected: usize) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "USB camera requires a Unix target",
+        ))
     }
 }
 
+#[cfg(unix)]
 fn ioctl_no_arg(fd: i32, request: u64) -> io::Result<()> {
     let ret = unsafe { linux::ioctl(fd, request as _, 0usize) };
     if ret < 0 {
@@ -166,6 +213,7 @@ fn ioctl_no_arg(fd: i32, request: u64) -> io::Result<()> {
     }
 }
 
+#[cfg(unix)]
 fn ioctl_ptr<T>(fd: i32, request: u64, ptr: *mut T) -> io::Result<()> {
     let ret = unsafe { linux::ioctl(fd, request as _, ptr) };
     if ret < 0 {
