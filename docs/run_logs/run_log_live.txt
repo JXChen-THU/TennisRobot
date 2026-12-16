@@ -1,0 +1,28 @@
+[hunter] started: ball H=[40,96] S>=65 V>=45, bucket H=[320,16] S>=75 V>=35
+[ball] found (cx=64 area=0.017 fill=0.58), chasing
+[ball] lost during chase -> SearchBall
+[hb t=5.0s] mode=SearchBall { dir: -1, streak: 1, flip_at: Instant { tv_sec: 26, tv_nsec: 703727640 } } ema=0.000 blob=Some(TargetBlob { x: 44, y: 46, w: 222, h: 180, cx: 154, cy: 136, area_ratio: 0.08220486, fill_ratio: 0.47397396, aspect: 1.2333333 })
+[ball] found (cx=160 area=0.068 fill=0.46), chasing
+[ball] lost during chase -> SearchBall
+[ball] found (cx=164 area=0.075 fill=0.46), chasing
+[hb t=10.0s] mode=ChaseBall { miss_count: 4, prev_offset: Some(-156) } ema=0.000 blob=Some(TargetBlob { x: 44, y: 28, w: 238, h: 192, cx: 162, cy: 124, area_ratio: 0.0921875, fill_ratio: 0.46481094, aspect: 1.2395834 })
+[ball] lost during chase -> SearchBall
+[ball] found (cx=22 area=0.005 fill=0.66), chasing
+[hb t=15.2s] mode=ChaseBall { miss_count: 0, prev_offset: Some(-298) } ema=0.008 blob=None
+[ball] lost during chase -> SearchBall
+[ball] found (cx=354 area=0.006 fill=0.46), chasing
+[hb t=20.2s] mode=ChaseBall { miss_count: 3, prev_offset: Some(-100) } ema=0.000 blob=None
+[ball] lost during chase -> SearchBall
+[ball] found (cx=584 area=0.005 fill=0.70), chasing
+[ball] found (cx=616 area=0.007 fill=0.48), chasing
+[ball] found (cx=536 area=0.060 fill=0.45), chasing
+[hb t=25.3s] mode=ChaseBall { miss_count: 0, prev_offset: Some(-88) } ema=0.006 blob=Some(TargetBlob { x: 208, y: 64, w: 54, h: 46, cx: 234, cy: 86, area_ratio: 0.0049305554, fill_ratio: 0.4573269, aspect: 1.173913 })
+[ball] found (cx=268 area=0.112 fill=0.51), chasing
+[ball] found (cx=278 area=0.104 fill=0.56), chasing
+[ball] found (cx=274 area=0.103 fill=0.51), chasing
+[hb t=30.3s] mode=ChaseBall { miss_count: 0, prev_offset: Some(-44) } ema=0.105 blob=Some(TargetBlob { x: 182, y: 32, w: 210, h: 200, cx: 286, cy: 132, area_ratio: 0.10357639, fill_ratio: 0.56819046, aspect: 1.05 })
+[ball] found (cx=292 area=0.114 fill=0.61), chasing
+[ball] found (cx=302 area=0.113 fill=0.55), chasing
+[hb t=35.3s] mode=SearchBall { dir: -1, streak: 2, flip_at: Instant { tv_sec: 57, tv_nsec: 705306880 } } ema=0.112 blob=Some(TargetBlob { x: 0, y: 204, w: 128, h: 156, cx: 64, cy: 282, area_ratio: 0.049201388, fill_ratio: 0.5677083, aspect: 0.82051283 })
+[ball] found (cx=64 area=0.049 fill=0.57), chasing
+[ball] lost during chase -> SearchBall

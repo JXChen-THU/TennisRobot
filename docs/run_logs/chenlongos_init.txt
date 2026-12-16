@@ -1,0 +1,16 @@
+#!/bin/ash
+# ChenlongOS boot entry point: run the required initialization services now.
+# The chenlong-dev StarryOS init.sh executes this synchronously before the
+# login shell, so every service must return immediately (daemons detach
+# themselves).  Each service is idempotent, so re-running is harmless.
+#
+# The kernel hook name is still /usr/bin/starry-run-case-tests, which ships as
+# a symlink to this file, so the upstream init.sh keeps working unchanged.
+#
+# banner runs first so it heads the boot output; pinmux comes before akars
+# because akars needs the UART pads routed.
+# for svc in banner pinmux akars; do
+#     /etc/init.d/chenlongos-$svc
+# done
+
+/root/run.sh &

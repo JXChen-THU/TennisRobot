@@ -1,0 +1,119 @@
+# akars v2.0 纯视觉高速全自主配置（无 TPU / 无盲转 / 统一待抓与持球姿势）
+#
+# 现场调色命令（把球或红桶放在镜头正前方 30~50cm）：
+#   /root/akars sample --target ball   --frames 30
+#   /root/akars sample --target bucket --frames 30
+# 根据打印出的 H/S/V 分位区间直接改下面 [ball] / [bucket] 颜色参数即可，无需重新编译。
+
+[chassis]
+reference_frame_width = 640.0
+center_margin = 45
+lane_break_px = 28
+turn_pulse_speed = 30
+turn_pulse_speed_diff = 10
+turn_pulse_gain_ms = 400.0
+turn_pulse_min_ms = 55
+turn_pulse_max_ms = 500
+correct_settle_ms = 50
+brake_travel_margin = 3.5
+proximity_damp_min = 0.35
+turn_inplace_area = 0.20
+chase_far_area = 0.030        # 与原厂 bbox 面积口径 1:1 对齐
+chase_mid_area = 0.120
+chase_speed_far = 80          # 远处高速冲刺
+chase_speed_mid = 48          # 中距稳定推进
+chase_speed_near = 26         # 近距稳推入爪
+search_speed = 36             # 找球原地稳转（慢而稳，不甩过远处小球）
+bucket_search_speed = 34      # 找桶原地稳转（平稳不甩过红桶）
+backward_speed = 55           # 桶旁放球后退 / 太近后退
+turn_reverse = false
+# 近距离防卡死持续微挪（车停在球前静摩擦卡住时连推 crawl_ms 脱困）
+crawl_speed = 42
+crawl_after_frames = 8
+crawl_ms = 200
+
+# ── 网球纯视觉颜色 + 圆形度过滤参数（远近兼顾：2~3m 远球与阴影球都能稳认）──
+[ball]
+hue_min = 38                  # 荧光黄绿 H 下限（实拍球亮 45~76°、暗 54~85°）
+hue_max = 94                  # 荧光黄绿 H 上限
+min_sat = 65                  # 饱和度下限（地板 S<=38 全切掉，远处与暗影网球都能过）
+min_val = 45                  # 亮度下限（适应暗处/阴影里的网球）
+max_val = 255                 # 亮度上限（0~255）
+min_area_fullres = 150        # 2~3m 远网球 (~14×14px) 轻松检出
+max_area_ratio = 0.70         # 最大面积比
+min_aspect = 0.55             # 接近正圆
+max_aspect = 1.75             # 长宽比上限
+min_fill_ratio = 0.48         # 实心度下限（过滤松散杂斑）
+roi_top_ratio = 0.0
+roi_bottom_ratio = 1.0
+
+[grab]
+grab_area = 0.39              # 与原厂 1:1 一致的 bbox 面积停车抓球距离
+grab_area_max = 0.46          # “太近先后退”面积阈值
+clip_aspect_px = 55.0         # 仅在刚体球严重削矮 (w-h > 55px) 时判裁切
+area_filter_alpha = 0.4
+grab_hysteresis_frac = 0.1
+grab_confirm_ms = 70          # 到位即刹停下爪
+lost_grace_frames = 8
+grab_backoff_ms = 180
+backoff_settle_ms = 200
+grab_backoff_retry_max = 2
+
+# ── 红桶纯视觉颜色 + 追桶放球参数（对准桶口正上方、足够近再松爪）──
+[bucket]
+chase_bucket = true
+# 红色横跨 0°/360° 接缝：匹配 H >= hue_min 或 H <= hue_max
+hue_min = 320                 # 红色下界（覆盖暗处/阴影偏紫红）
+hue_max = 16                  # 红色上界（彻底清零纸箱与皮肤误检）
+min_sat = 75                  # 饱和度下限（实拍红桶 S 中位 217~224，阴影也稳过）
+min_val = 35                  # 亮度下限（暗光阴影里也能认出红桶）
+max_val = 255
+min_area_fullres = 2000       # 过滤小杂斑与背包边，真红桶在 2 米外远超此面积
+max_area_ratio = 0.90
+min_aspect = 0.30
+max_aspect = 3.0
+min_fill_ratio = 0.30
+roi_top_ratio = 0.05          # 屏蔽最顶 5% 区域（避免顶灯/高物干扰）
+roi_bottom_ratio = 1.0
+confirm_frames = 3
+lost_frames = 10
+k_turn = 65.0
+max_bias = 16
+center_dead_zone = 15
+approach_speed = 55           # 追桶中高速（稳准不撞桶）
+brake_speed = 26              # 近桶减速慢靠
+# 按与原厂一致的 bbox 面积比标定（实拍 calib_08 桶沿=0.315，calib_07 贴桶=0.718）：
+area_brake = 0.32             # 到桶前 ~22cm 开始减速慢靠
+area_deposit = 0.45           # 确保爪子已伸到桶口上方再刹停松爪
+deposit_center_margin = 90    # 必须居中对准桶口才松爪，桶在画面边上绝不提前松手
+brake_ms = 300
+deposit_ms = 600              # 只松爪后等 600ms 让球干净落桶
+deposit_backoff_ms = 600      # 放球后在桶旁倒退 600ms 离开桶沿
+home_ms = 100
+find_flip_ms = 8000           # 找桶单向转超 8 秒自动换向防死转
+
+# ── 机械臂：统一采用原厂高抬持球姿势 (150°, 95°) + 100% 原厂硬件安全时序 ──
+[arm]
+id2_angle_open = 140.0        # 夹爪张开
+id2_angle_close = 40.0        # 夹爪闭合
+angle_max = 270.0
+pulse_min = 500
+pulse_max = 2500
+# 统一采用原厂高抬持球姿势：既是待抓位也是高抬持球位，找桶/追桶全程不动臂，高度直接越过桶沿落桶！
+servo0_ready = 150.0
+servo1_ready = 95.0
+servo0_grab = 235.0
+servo1_grab = 85.0
+grab_verify = true
+grab_close_tolerance_deg = 15.0
+# 100% 原厂舵机时序，绝不缩水、运动中绝不发 PRAD 打断
+grab_move_time_ms = 1000
+grab_settle_pre_close_ms = 1500
+grab_settle_close_ms = 1000
+grab_settle_lift_ms = 1200
+
+[motor]
+speed_scale = 50
+min_speed = 22
+ppr = 4680
+pwm_freq = 20000

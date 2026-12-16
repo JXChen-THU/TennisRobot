@@ -1,0 +1,21 @@
+[hunter] started v23: ball H=[38,94] S>=65 V>=45 fill>=0.48, bucket H=[320,16] S>=75 V>=35
+[ball] found (cx=264 cy=190 area=0.004 fill=0.71 asp=1.07), chasing
+[hb t=1.0s] mode=ChaseBall cmd=(-42, 42) ema=0.076 blob=Some(TargetBlob { x: 72, y: 0, w: 192, h: 116, cx: 168, cy: 58, area_ratio: 0.096666664, fill_ratio: 0.5003592, aspect: 1.6551725 })
+[hb t=2.1s] mode=ChaseBall cmd=(42, -42) ema=0.061 blob=Some(TargetBlob { x: 178, y: 0, w: 200, h: 116, cx: 278, cy: 58, area_ratio: 0.10069445, fill_ratio: 0.5074138, aspect: 1.7241379 })
+[hb t=3.1s] mode=ChaseBall cmd=(42, -42) ema=0.007 blob=Some(TargetBlob { x: 192, y: 70, w: 32, h: 36, cx: 208, cy: 88, area_ratio: 0.005, fill_ratio: 0.71875, aspect: 0.8888889 })
+[hb t=4.1s] mode=ChaseBall cmd=(-42, 42) ema=0.009 blob=Some(TargetBlob { x: 24, y: 0, w: 54, h: 50, cx: 50, cy: 24, area_ratio: 0.01171875, fill_ratio: 0.6474074, aspect: 1.08 })
+[hb t=5.2s] mode=ChaseBall cmd=(-42, 42) ema=0.006 blob=Some(TargetBlob { x: 458, y: 178, w: 60, h: 36, cx: 488, cy: 196, area_ratio: 0.009375, fill_ratio: 0.63703704, aspect: 1.6666666 })
+[hb t=6.2s] mode=ChaseBall cmd=(-42, 42) ema=0.027 blob=Some(TargetBlob { x: 0, y: 0, w: 138, h: 92, cx: 68, cy: 46, area_ratio: 0.055104166, fill_ratio: 0.542218, aspect: 1.5 })
+[hb t=7.2s] mode=ChaseBall cmd=(-42, 42) ema=0.041 blob=Some(TargetBlob { x: 438, y: 168, w: 52, h: 46, cx: 464, cy: 190, area_ratio: 0.0103819445, fill_ratio: 0.638796, aspect: 1.1304348 })
+[hb t=8.2s] mode=ChaseBall cmd=(42, -42) ema=0.009 blob=Some(TargetBlob { x: 464, y: 160, w: 50, h: 52, cx: 488, cy: 186, area_ratio: 0.011284722, fill_ratio: 0.55846155, aspect: 0.96153843 })
+[hb t=9.3s] mode=ChaseBall cmd=(42, -42) ema=0.010 blob=Some(TargetBlob { x: 498, y: 176, w: 56, h: 38, cx: 526, cy: 194, area_ratio: 0.009236111, fill_ratio: 0.64097744, aspect: 1.4736842 })
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=11.6s] mode=ChaseBall cmd=(-42, 42) ema=0.008 blob=Some(TargetBlob { x: 0, y: 0, w: 238, h: 270, cx: 118, cy: 134, area_ratio: 0.27890626, fill_ratio: 0.929474, aspect: 0.88148147 })
+[hb t=12.6s] mode=ChaseBall cmd=(42, -42) ema=0.002 blob=Some(TargetBlob { x: 544, y: 72, w: 32, h: 40, cx: 560, cy: 92, area_ratio: 0.0055555557, fill_ratio: 0.50625, aspect: 0.8 })
+[hb t=13.7s] mode=ChaseBall cmd=(0, 0) ema=0.000 blob=Some(TargetBlob { x: 616, y: 152, w: 16, h: 26, cx: 624, cy: 164, area_ratio: 0.0018055555, fill_ratio: 0.4903846, aspect: 0.61538464 })
+[hb t=14.7s] mode=ChaseBall cmd=(85, 85) ema=0.001 blob=Some(TargetBlob { x: 220, y: 62, w: 24, h: 14, cx: 232, cy: 68, area_ratio: 0.0014583333, fill_ratio: 0.5714286, aspect: 1.7142857 })
+[hb t=15.7s] mode=ChaseBall cmd=(85, 85) ema=0.001 blob=Some(TargetBlob { x: 84, y: 0, w: 22, h: 16, cx: 94, cy: 8, area_ratio: 0.0015277778, fill_ratio: 0.6363636, aspect: 1.375 })
+[hb t=16.8s] mode=ChaseBall cmd=(-42, 42) ema=0.002 blob=Some(TargetBlob { x: 0, y: 208, w: 22, h: 20, cx: 10, cy: 218, area_ratio: 0.0019097222, fill_ratio: 0.5, aspect: 1.1 })
+[hb t=17.8s] mode=ChaseBall cmd=(-42, 42) ema=0.421 blob=Some(TargetBlob { x: 90, y: 0, w: 378, h: 268, cx: 278, cy: 134, area_ratio: 0.4396875, fill_ratio: 0.6077549, aspect: 1.4104477 })
+[grab] triggered at ema=0.431
+[hb t=21.6s] mode=Grabbing cmd=(0, 0) ema=0.000 blob=Some(TargetBlob { x: 498, y: 308, w: 30, h: 20, cx: 512, cy: 318, area_ratio: 0.0026041667, fill_ratio: 0.5133333, aspect: 1.5 })

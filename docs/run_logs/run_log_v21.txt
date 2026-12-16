@@ -1,0 +1,66 @@
+[hunter] started v21: ball H=[42,92] S>=85 V>=50 fill>=0.56, bucket H=[320,16] S>=75 V>=35
+[hb t=1.0s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 22, tv_nsec: 602320440 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=2.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 22, tv_nsec: 602320440 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=3.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 22, tv_nsec: 602320440 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=4.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 22, tv_nsec: 602320440 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=5.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 22, tv_nsec: 602320440 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=6.2s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 22, tv_nsec: 602320440 } } cmd=(42, -42) ema=0.000 blob=None
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=9.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 22, tv_nsec: 602320440 } } cmd=(42, -42) ema=0.000 blob=None
+[ball] search flip direction -> -1
+[hb t=10.3s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 31, tv_nsec: 876226120 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=11.4s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 31, tv_nsec: 876226120 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=12.4s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 31, tv_nsec: 876226120 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=13.4s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 31, tv_nsec: 876226120 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=14.4s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 31, tv_nsec: 876226120 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=15.5s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 31, tv_nsec: 876226120 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=16.5s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 31, tv_nsec: 876226120 } } cmd=(-42, 42) ema=0.000 blob=None
+[ball] search flip direction -> 1
+[hb t=17.5s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 887033200 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=18.5s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 887033200 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=19.6s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 887033200 } } cmd=(42, -42) ema=0.000 blob=None
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=22.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 887033200 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=23.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 887033200 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=24.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 887033200 } } cmd=(42, -42) ema=0.000 blob=None
+[hb t=25.4s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 887033200 } } cmd=(42, -42) ema=0.000 blob=None
+[ball] search flip direction -> -1
+[hb t=26.4s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 47, tv_nsec: 918592760 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=27.4s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 47, tv_nsec: 918592760 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=28.5s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 47, tv_nsec: 918592760 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=29.5s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 47, tv_nsec: 918592760 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=30.5s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 47, tv_nsec: 918592760 } } cmd=(-42, 42) ema=0.000 blob=None
+[ball] found (cx=38 cy=230 area=0.003 fill=0.59 asp=1.00), chasing
+[hb t=31.5s] mode=ChaseBall cmd=(22, 74) ema=0.016 blob=Some(TargetBlob { x: 222, y: 24, w: 76, h: 86, cx: 260, cy: 66, area_ratio: 0.015972223, fill_ratio: 0.5630355, aspect: 0.88372093 })
+[hb t=32.6s] mode=ChaseBall cmd=(80, 80) ema=0.028 blob=Some(TargetBlob { x: 232, y: 0, w: 104, h: 104, cx: 284, cy: 52, area_ratio: 0.027934028, fill_ratio: 0.5950444, aspect: 1.0 })
+[ball] lost during chase -> SearchBall
+[hb t=33.6s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(0, 0) ema=0.000 blob=None
+[hb t=34.6s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=35.6s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=36.7s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=37.7s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=38.7s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=39.7s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=40.8s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 56, tv_nsec: 170587320 } } cmd=(-42, 42) ema=0.000 blob=Some(TargetBlob { x: 20, y: 0, w: 316, h: 278, cx: 178, cy: 138, area_ratio: 0.2789236, fill_ratio: 0.73153627, aspect: 1.1366906 })
+[ball] found (cx=142 cy=146 area=0.172 fill=0.69 asp=1.01), chasing
+[hb t=41.8s] mode=ChaseBall cmd=(0, 0) ema=0.000 blob=None
+[ball] lost during chase -> SearchBall
+[hb t=42.8s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 64, tv_nsec: 483005520 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=43.9s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 64, tv_nsec: 483005520 } } cmd=(-42, 42) ema=0.000 blob=None
+[hb t=44.9s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 64, tv_nsec: 483005520 } } cmd=(-42, 42) ema=0.000 blob=None
+[ball] found (cx=366 cy=134 area=0.061 fill=0.57 asp=0.68), chasing
+[hb t=45.9s] mode=ChaseBall cmd=(4, 56) ema=0.057 blob=Some(TargetBlob { x: 164, y: 46, w: 180, h: 146, cx: 254, cy: 118, area_ratio: 0.06524306, fill_ratio: 0.5719939, aspect: 1.2328767 })
+[hb t=46.9s] mode=ChaseBall cmd=(4, 56) ema=0.060 blob=Some(TargetBlob { x: 170, y: 106, w: 174, h: 154, cx: 256, cy: 182, area_ratio: 0.06993055, fill_ratio: 0.6012838, aspect: 1.1298702 })
+[hb t=48.0s] mode=ChaseBall cmd=(4, 56) ema=0.171 blob=Some(TargetBlob { x: 106, y: 56, w: 310, h: 252, cx: 260, cy: 182, area_ratio: 0.24489583, fill_ratio: 0.7222734, aspect: 1.2301587 })
+[grab] triggered at ema=0.451
+[grab] verdict=Held -> SearchBucket
+[hb t=52.2s] mode=SearchBucket blob=None
+[hb t=53.3s] mode=SearchBucket blob=None
+[hb t=54.3s] mode=SearchBucket blob=None
+[hb t=55.3s] mode=ChaseBucket blob=Some(TargetBlob { x: 392, y: 18, w: 248, h: 228, cx: 516, cy: 132, area_ratio: 0.22204861, fill_ratio: 0.9047821, aspect: 1.0877193 })
+[hb t=56.3s] mode=DropBall blob=None
+[hb t=57.4s] mode=DropHome blob=None
+[hunter] bucket cycle finished -> SearchBall
+[ball] found (cx=356 cy=198 area=0.022 fill=0.61 asp=0.96), chasing
+[ball] lost during chase -> SearchBall
+[hb t=58.4s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 80, tv_nsec: 987407560 } } cmd=(0, 0) ema=0.000 blob=None

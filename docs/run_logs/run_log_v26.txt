@@ -1,0 +1,191 @@
+[hunter] started v26: ball H=[42,92] S>=80 V>=50 fill>=0.54, bucket H=[320,16] S>=75 V>=35 deposit=0.80 curve=Inverse z_grab=16.0cm
+[ball] found (cx=252 cy=190 area=0.004 fill=0.73 asp=1.13), chasing
+[hb t=1.0s] mode=ChaseBall align=true cmd=(38, -38) z=146.7cm blob=Some(TargetBlob { x: 176, y: 92, w: 36, h: 24, cx: 194, cy: 104, area_ratio: 0.00375, fill_ratio: 0.6388889, aspect: 1.5 })
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=4.1s] mode=ChaseBall align=true cmd=(38, -38) z=161.8cm blob=Some(TargetBlob { x: 160, y: 78, w: 48, h: 70, cx: 184, cy: 112, area_ratio: 0.014583333, fill_ratio: 0.5607143, aspect: 0.6857143 })
+[ball] lost during chase -> SearchBall
+[hb t=5.1s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 26, tv_nsec: 410194720 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=None
+[ball] found (cx=214 cy=134 area=0.002 fill=0.69 asp=1.10), chasing
+[hb t=6.2s] mode=ChaseBall align=true cmd=(-38, 38) z=210.5cm blob=Some(TargetBlob { x: 268, y: 182, w: 32, h: 22, cx: 284, cy: 192, area_ratio: 0.0030555555, fill_ratio: 0.5511364, aspect: 1.4545455 })
+[hb t=7.2s] mode=ChaseBall align=true cmd=(-38, 38) z=117.9cm blob=Some(TargetBlob { x: 192, y: 94, w: 30, h: 22, cx: 206, cy: 104, area_ratio: 0.0028645834, fill_ratio: 0.6787879, aspect: 1.3636364 })
+[hb t=8.2s] mode=ChaseBall align=false cmd=(85, 85) z=147.2cm blob=Some(TargetBlob { x: 292, y: 80, w: 38, h: 30, cx: 310, cy: 94, area_ratio: 0.0049479166, fill_ratio: 0.6, aspect: 1.2666667 })
+[hb t=9.2s] mode=ChaseBall align=false cmd=(85, 85) z=110.0cm blob=Some(TargetBlob { x: 228, y: 0, w: 64, h: 38, cx: 260, cy: 18, area_ratio: 0.010555555, fill_ratio: 0.5674342, aspect: 1.6842105 })
+[hb t=10.3s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 312, y: 52, w: 62, h: 40, cx: 342, cy: 72, area_ratio: 0.010763889, fill_ratio: 0.6, aspect: 1.55 })
+[hb t=11.3s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 298, y: 22, w: 82, h: 50, cx: 338, cy: 46, area_ratio: 0.017795138, fill_ratio: 0.55219513, aspect: 1.64 })
+[ball] lost during chase -> SearchBall
+[hb t=12.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 33, tv_nsec: 858756520 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=13.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 33, tv_nsec: 858756520 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=14.4s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 33, tv_nsec: 858756520 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=Some(TargetBlob { x: 112, y: 52, w: 32, h: 26, cx: 128, cy: 64, area_ratio: 0.003611111, fill_ratio: 0.55288464, aspect: 1.2307693 })
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=16.7s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 33, tv_nsec: 858756520 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=230 cy=30 area=0.020 fill=0.58 asp=1.27), chasing
+[ball] lost during chase -> SearchBall
+[hb t=17.7s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 514616360 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=18.8s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 39, tv_nsec: 514616360 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=562 cy=198 area=0.015 fill=0.63 asp=1.00), chasing
+[hb t=19.8s] mode=ChaseBall align=true cmd=(38, -38) z=82.8cm blob=Some(TargetBlob { x: 506, y: 170, w: 56, h: 58, cx: 534, cy: 198, area_ratio: 0.014097222, fill_ratio: 0.7586207, aspect: 0.9655172 })
+[hb t=20.8s] mode=ChaseBall align=true cmd=(-38, 38) z=77.4cm blob=Some(TargetBlob { x: 236, y: 164, w: 68, h: 60, cx: 270, cy: 194, area_ratio: 0.017708333, fill_ratio: 0.5588235, aspect: 1.1333333 })
+[hb t=21.9s] mode=ChaseBall align=false cmd=(85, 85) z=56.6cm blob=Some(TargetBlob { x: 260, y: 158, w: 94, h: 94, cx: 306, cy: 204, area_ratio: 0.038350694, fill_ratio: 0.7279312, aspect: 1.0 })
+[hb t=22.9s] mode=ChaseBall align=true cmd=(-38, 38) z=25.1cm blob=Some(TargetBlob { x: 204, y: 112, w: 200, h: 202, cx: 304, cy: 212, area_ratio: 0.17534722, fill_ratio: 0.7351485, aspect: 0.990099 })
+[hb t=23.9s] mode=ChaseBall align=false cmd=(30, 30) z=17.7cm blob=Some(TargetBlob { x: 218, y: 64, w: 300, h: 296, cx: 368, cy: 212, area_ratio: 0.38541666, fill_ratio: 0.7168468, aspect: 1.0135136 })
+[grab] triggered at z=15.6cm
+[grab] verdict=Held -> SearchBucket
+[hb t=28.0s] mode=SearchBucket blob=None
+[hb t=29.0s] mode=SearchBucket blob=None
+[hb t=30.1s] mode=SearchBucket blob=None
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=32.7s] mode=SearchBucket blob=None
+[hb t=33.7s] mode=SearchBucket blob=None
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=36.6s] mode=SearchBucket blob=None
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=39.0s] mode=ChaseBucket blob=None
+[hb t=40.0s] mode=SearchBucket blob=None
+[hb t=41.1s] mode=SearchBucket blob=None
+[hb t=42.1s] mode=ChaseBucket blob=Some(TargetBlob { x: 458, y: 70, w: 182, h: 146, cx: 548, cy: 142, area_ratio: 0.11532986, fill_ratio: 0.74077976, aspect: 1.2465754 })
+[hb t=43.1s] mode=ChaseBucket blob=Some(TargetBlob { x: 288, y: 52, w: 162, h: 174, cx: 368, cy: 138, area_ratio: 0.12234375, fill_ratio: 0.79253584, aspect: 0.9310345 })
+[hb t=44.1s] mode=ChaseBucket blob=Some(TargetBlob { x: 246, y: 18, w: 204, h: 222, cx: 348, cy: 128, area_ratio: 0.1965625, fill_ratio: 0.7916446, aspect: 0.9189189 })
+[hb t=45.2s] mode=ChaseBucket blob=Some(TargetBlob { x: 202, y: 18, w: 292, h: 232, cx: 348, cy: 134, area_ratio: 0.29402778, fill_ratio: 0.7660014, aspect: 1.2586207 })
+[hb t=46.2s] mode=ChaseBucket blob=Some(TargetBlob { x: 160, y: 18, w: 398, h: 252, cx: 358, cy: 144, area_ratio: 0.4353125, fill_ratio: 0.7882667, aspect: 1.5793651 })
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=48.6s] mode=ChaseBucket blob=Some(TargetBlob { x: 0, y: 18, w: 564, h: 342, cx: 282, cy: 188, area_ratio: 0.8371875, fill_ratio: 0.95995605, aspect: 1.6491228 })
+[hb t=50.1s] mode=DropBall blob=None
+[hunter] bucket cycle finished -> SearchBall
+[hb t=51.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 72, tv_nsec: 204896080 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=52.2s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 72, tv_nsec: 204896080 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=53.2s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 72, tv_nsec: 204896080 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=Some(TargetBlob { x: 618, y: 56, w: 22, h: 30, cx: 628, cy: 70, area_ratio: 0.0028645834, fill_ratio: 0.72727275, aspect: 0.73333335 })
+[hb t=54.2s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 72, tv_nsec: 204896080 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=286 cy=56 area=0.091 fill=0.55 asp=1.68), chasing
+[hb t=55.2s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 200, y: 0, w: 180, h: 110, cx: 290, cy: 54, area_ratio: 0.0859375, fill_ratio: 0.5648485, aspect: 1.6363636 })
+[hb t=56.3s] mode=ChaseBall align=true cmd=(-38, 38) z=206.6cm blob=None
+[ball] lost during chase -> SearchBall
+[hb t=57.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 78, tv_nsec: 645565400 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=58.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 78, tv_nsec: 645565400 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 8, y: 0, w: 170, h: 102, cx: 92, cy: 50, area_ratio: 0.075260416, fill_ratio: 0.5644752, aspect: 1.6666666 })
+[ball] found (cx=92 cy=50 area=0.075 fill=0.56 asp=1.67), chasing
+[ball] lost during chase -> SearchBall
+[hb t=59.4s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 80, tv_nsec: 637432360 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=None
+[ball] found (cx=556 cy=184 area=0.014 fill=0.64 asp=1.32), chasing
+[hb t=60.4s] mode=ChaseBall align=true cmd=(-38, 38) z=36.4cm blob=None
+[hb t=61.4s] mode=ChaseBall align=true cmd=(38, -38) z=110.5cm blob=Some(TargetBlob { x: 378, y: 176, w: 48, h: 36, cx: 402, cy: 194, area_ratio: 0.0075, fill_ratio: 0.6527778, aspect: 1.3333334 })
+[hb t=62.4s] mode=ChaseBall align=true cmd=(38, -38) z=80.5cm blob=Some(TargetBlob { x: 432, y: 176, w: 38, h: 40, cx: 450, cy: 196, area_ratio: 0.0065972223, fill_ratio: 0.65789473, aspect: 0.95 })
+[hb t=63.5s] mode=ChaseBall align=true cmd=(-38, 38) z=50.1cm blob=Some(TargetBlob { x: 0, y: 0, w: 130, h: 102, cx: 64, cy: 50, area_ratio: 0.057552084, fill_ratio: 0.55475116, aspect: 1.2745098 })
+[hb t=64.5s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 372, y: 176, w: 44, h: 36, cx: 394, cy: 194, area_ratio: 0.006875, fill_ratio: 0.61616164, aspect: 1.2222222 })
+[hb t=65.5s] mode=ChaseBall align=true cmd=(-38, 38) z=42.9cm blob=Some(TargetBlob { x: 2, y: 0, w: 172, h: 102, cx: 88, cy: 50, area_ratio: 0.076145835, fill_ratio: 0.55745554, aspect: 1.6862745 })
+[hb t=66.5s] mode=ChaseBall align=true cmd=(-38, 38) z=36.6cm blob=Some(TargetBlob { x: 16, y: 0, w: 182, h: 104, cx: 106, cy: 52, area_ratio: 0.08215278, fill_ratio: 0.58114964, aspect: 1.75 })
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=68.9s] mode=ChaseBall align=true cmd=(38, -38) z=101.6cm blob=None
+[hb t=69.9s] mode=ChaseBall align=true cmd=(-38, 38) z=64.6cm blob=None
+[ball] lost during chase -> SearchBall
+[hb t=70.9s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 92, tv_nsec: 470652000 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 246, y: 160, w: 72, h: 66, cx: 282, cy: 192, area_ratio: 0.020625, fill_ratio: 0.66161615, aspect: 1.0909091 })
+[ball] found (cx=282 cy=192 area=0.021 fill=0.66 asp=1.09), chasing
+[hb t=72.0s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 240, y: 148, w: 106, h: 90, cx: 292, cy: 192, area_ratio: 0.04140625, fill_ratio: 0.55178195, aspect: 1.1777778 })
+[hb t=73.0s] mode=ChaseBall align=false cmd=(53, 53) z=30.2cm blob=Some(TargetBlob { x: 206, y: 108, w: 190, h: 176, cx: 300, cy: 196, area_ratio: 0.14513889, fill_ratio: 0.54330146, aspect: 1.0795455 })
+[hb t=74.0s] mode=ChaseBall align=false cmd=(38, 38) z=20.0cm blob=Some(TargetBlob { x: 178, y: 76, w: 238, h: 272, cx: 296, cy: 212, area_ratio: 0.2809722, fill_ratio: 0.7142239, aspect: 0.875 })
+[grab] triggered at z=16.3cm
+[grab] verdict=Held -> SearchBucket
+[hb t=78.5s] mode=SearchBucket blob=None
+[hb t=79.5s] mode=SearchBucket blob=None
+[hb t=80.5s] mode=SearchBucket blob=None
+[hb t=81.6s] mode=ChaseBucket blob=Some(TargetBlob { x: 22, y: 18, w: 90, h: 70, cx: 66, cy: 52, area_ratio: 0.02734375, fill_ratio: 0.34095237, aspect: 1.2857143 })
+[hb t=82.6s] mode=ChaseBucket blob=Some(TargetBlob { x: 294, y: 78, w: 96, h: 114, cx: 342, cy: 134, area_ratio: 0.0475, fill_ratio: 0.36732456, aspect: 0.84210527 })
+[hb t=83.6s] mode=ChaseBucket blob=Some(TargetBlob { x: 262, y: 18, w: 100, h: 82, cx: 312, cy: 58, area_ratio: 0.035590276, fill_ratio: 0.4395122, aspect: 1.2195122 })
+[hb t=84.7s] mode=ChaseBucket blob=None
+[hb t=85.7s] mode=SearchBucket blob=None
+[hb t=86.7s] mode=SearchBucket blob=None
+[hb t=87.7s] mode=ChaseBucket blob=Some(TargetBlob { x: 0, y: 26, w: 112, h: 216, cx: 56, cy: 134, area_ratio: 0.105, fill_ratio: 0.81415343, aspect: 0.5185185 })
+[hb t=88.8s] mode=ChaseBucket blob=Some(TargetBlob { x: 150, y: 18, w: 252, h: 224, cx: 276, cy: 130, area_ratio: 0.245, fill_ratio: 0.7702664, aspect: 1.125 })
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=91.7s] mode=ChaseBucket blob=Some(TargetBlob { x: 0, y: 18, w: 640, h: 342, cx: 320, cy: 188, area_ratio: 0.95, fill_ratio: 1.0, aspect: 1.871345 })
+[hb t=93.2s] mode=DropBall blob=None
+[hunter] bucket cycle finished -> SearchBall
+[hb t=94.2s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 115, tv_nsec: 258108120 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=Some(TargetBlob { x: 608, y: 140, w: 32, h: 54, cx: 624, cy: 166, area_ratio: 0.0075, fill_ratio: 0.5787037, aspect: 0.5925926 })
+[hb t=95.2s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 115, tv_nsec: 258108120 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=None
+[hb t=96.2s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 115, tv_nsec: 258108120 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=97.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 115, tv_nsec: 258108120 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=550 cy=222 area=0.003 fill=0.65 asp=0.73), chasing
+[ball] lost during chase -> SearchBall
+[hb t=98.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 120, tv_nsec: 137772880 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=None
+[ball] found (cx=508 cy=194 area=0.002 fill=0.55 asp=1.30), chasing
+[ball] lost during chase -> SearchBall
+[hb t=99.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 121, tv_nsec: 2403280 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=101.9s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 121, tv_nsec: 2403280 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=222 cy=170 area=0.003 fill=0.57 asp=1.08), chasing
+[hb t=102.9s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=None
+[ball] lost during chase -> SearchBall
+[ball] found (cx=314 cy=192 area=0.005 fill=0.57 asp=1.40), chasing
+[hb t=103.9s] mode=ChaseBall align=false cmd=(85, 85) z=123.4cm blob=None
+[hb t=104.9s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 288, y: 152, w: 64, h: 64, cx: 320, cy: 184, area_ratio: 0.017777778, fill_ratio: 0.55371094, aspect: 1.0 })
+[ball] lost during chase -> SearchBall
+[hb t=106.0s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 127, tv_nsec: 558304240 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=107.0s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 127, tv_nsec: 558304240 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=40 cy=78 area=0.002 fill=0.54 asp=0.60), chasing
+[hb t=108.0s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=None
+[hb t=109.0s] mode=ChaseBall align=true cmd=(-38, 38) z=219.1cm blob=None
+[ball] lost during chase -> SearchBall
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=111.6s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 131, tv_nsec: 301168440 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 74, y: 128, w: 22, h: 24, cx: 84, cy: 140, area_ratio: 0.0022916666, fill_ratio: 0.54545456, aspect: 0.9166667 })
+[ball] found (cx=54 cy=170 area=0.003 fill=0.56 asp=0.69), chasing
+[hb t=112.6s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 110, y: 136, w: 48, h: 28, cx: 134, cy: 150, area_ratio: 0.0058333334, fill_ratio: 0.58630955, aspect: 1.7142857 })
+[hb t=113.6s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=None
+[ball] lost during chase -> SearchBall
+[hb t=114.7s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 136, tv_nsec: 11598400 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=Some(TargetBlob { x: 72, y: 164, w: 76, h: 56, cx: 110, cy: 192, area_ratio: 0.018472223, fill_ratio: 0.58082706, aspect: 1.3571428 })
+[hb t=115.7s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 136, tv_nsec: 11598400 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=None
+[ball] found (cx=452 cy=194 area=0.019 fill=0.55 asp=1.72), chasing
+[ball] lost during chase -> SearchBall
+[hb t=116.7s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 138, tv_nsec: 245694080 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=None
+[hb t=117.7s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 138, tv_nsec: 245694080 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=None
+[hb t=118.8s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 138, tv_nsec: 245694080 }, slow_until: None } align=false cmd=(0, 0) z=0.0cm blob=None
+[ball] found (cx=48 cy=194 area=0.013 fill=0.55 asp=1.08), chasing
+[ball] lost during chase -> SearchBall
+[hb t=119.8s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 141, tv_nsec: 566748680 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=None
+[hb t=120.8s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 141, tv_nsec: 566748680 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=None
+[hb t=121.9s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 141, tv_nsec: 566748680 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=None
+[ball] found (cx=600 cy=188 area=0.016 fill=0.57 asp=1.10), chasing
+[hb t=122.9s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=None
+[ball] lost during chase -> SearchBall
+[hb t=123.9s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 145, tv_nsec: 377972480 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=124.9s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 145, tv_nsec: 377972480 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=126.0s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 145, tv_nsec: 377972480 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=127.0s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 145, tv_nsec: 377972480 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=128.0s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 145, tv_nsec: 377972480 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=452 cy=8 area=0.002 fill=0.62 asp=1.56), chasing
+[hb t=129.0s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 414, y: 0, w: 34, h: 20, cx: 430, cy: 10, area_ratio: 0.002951389, fill_ratio: 0.5470588, aspect: 1.7 })
+[ball] lost during chase -> SearchBall
+[hb t=130.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 151, tv_nsec: 739290040 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=131.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 151, tv_nsec: 739290040 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=132.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 151, tv_nsec: 739290040 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=133.1s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 151, tv_nsec: 739290040 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=Some(TargetBlob { x: 580, y: 210, w: 60, h: 48, cx: 610, cy: 234, area_ratio: 0.0125, fill_ratio: 0.6805556, aspect: 1.25 })
+[ball] found (cx=232 cy=194 area=0.020 fill=0.56 asp=1.46), chasing
+[hb t=134.2s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 182, y: 156, w: 70, h: 64, cx: 216, cy: 188, area_ratio: 0.019444445, fill_ratio: 0.58839285, aspect: 1.09375 })
+[hb t=135.2s] mode=ChaseBall align=false cmd=(85, 85) z=74.0cm blob=None
+[hb t=136.2s] mode=ChaseBall align=true cmd=(38, -38) z=51.0cm blob=None
+[hb t=137.3s] mode=ChaseBall align=true cmd=(-38, 38) z=71.3cm blob=Some(TargetBlob { x: 0, y: 0, w: 96, h: 62, cx: 48, cy: 30, area_ratio: 0.025833333, fill_ratio: 0.8810484, aspect: 1.548387 })
+[ball] lost during chase -> SearchBall
+[hb t=138.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 159, tv_nsec: 864647080 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=139.3s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 159, tv_nsec: 864647080 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=Some(TargetBlob { x: 158, y: 130, w: 24, h: 24, cx: 170, cy: 142, area_ratio: 0.0025, fill_ratio: 0.5416667, aspect: 1.0 })
+[ball] found (cx=58 cy=196 area=0.024 fill=0.69 asp=1.06), chasing
+[hb t=140.3s] mode=ChaseBall align=true cmd=(-38, 38) z=64.1cm blob=None
+[ball] lost during chase -> SearchBall
+[ball] found (cx=78 cy=194 area=0.030 fill=0.56 asp=1.47), chasing
+[hb t=141.4s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 26, y: 168, w: 72, h: 56, cx: 62, cy: 196, area_ratio: 0.0175, fill_ratio: 0.6765873, aspect: 1.2857143 })
+[hb t=142.4s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=None
+[ball] lost during chase -> SearchBall
+[hb t=143.4s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 164, tv_nsec: 996822400 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=144.4s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 164, tv_nsec: 996822400 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=145.5s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 164, tv_nsec: 996822400 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=146.5s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 164, tv_nsec: 996822400 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[hb t=147.5s] mode=SearchBall { dir: 1, flip_at: Instant { tv_sec: 164, tv_nsec: 996822400 }, slow_until: None } align=false cmd=(36, -36) z=0.0cm blob=None
+[ball] found (cx=236 cy=200 area=0.019 fill=0.56 asp=1.58), chasing
+[hb t=148.5s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=Some(TargetBlob { x: 240, y: 174, w: 70, h: 48, cx: 274, cy: 198, area_ratio: 0.014583333, fill_ratio: 0.6642857, aspect: 1.4583334 })
+[ball] lost during chase -> SearchBall
+[hb t=149.6s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 170, tv_nsec: 862171640 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=Some(TargetBlob { x: 174, y: 76, w: 26, h: 22, cx: 186, cy: 86, area_ratio: 0.002482639, fill_ratio: 0.56643355, aspect: 1.1818181 })
+[hb t=150.6s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 170, tv_nsec: 862171640 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=Some(TargetBlob { x: 0, y: 0, w: 84, h: 62, cx: 42, cy: 30, area_ratio: 0.022604167, fill_ratio: 0.83486944, aspect: 1.3548387 })
+[camera] get_frame failed: I/O error (os error 5)
+[hb t=152.9s] mode=SearchBall { dir: -1, flip_at: Instant { tv_sec: 170, tv_nsec: 862171640 }, slow_until: None } align=false cmd=(-36, 36) z=0.0cm blob=None
+[ball] found (cx=308 cy=128 area=0.006 fill=0.54 asp=1.25), chasing
+[hb t=153.9s] mode=ChaseBall align=false cmd=(85, 85) z=196.0cm blob=Some(TargetBlob { x: 464, y: 138, w: 22, h: 30, cx: 474, cy: 152, area_ratio: 0.0028645834, fill_ratio: 0.6606061, aspect: 0.73333335 })
+[hb t=154.9s] mode=ChaseBall align=true cmd=(-38, 38) z=230.9cm blob=None
+[hb t=156.0s] mode=ChaseBall align=true cmd=(-38, 38) z=230.9cm blob=None
+[hb t=157.0s] mode=ChaseBall align=false cmd=(0, 0) z=0.0cm blob=None
+[ball] lost during chase -> SearchBall

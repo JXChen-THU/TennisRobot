@@ -1,0 +1,115 @@
+# akars v2.0 纯视觉高速全自主配置（无 TPU / 无盲转 / 统一待抓与持球姿势）
+#
+# 现场调色命令（把球或红桶放在镜头正前方 30~50cm）：
+#   /root/akars sample --target ball   --frames 30
+#   /root/akars sample --target bucket --frames 30
+# 根据打印出的 H/S/V 分位区间直接改下面 [ball] / [bucket] 颜色参数即可，无需重新编译。
+
+[chassis]
+reference_frame_width = 640.0
+# 针孔视觉测距：网球真实直径 6.0cm -> z_cm = (camera_focal_px * ball_diameter_cm) / sqrt(w*h)
+ball_diameter_cm = 6.0
+camera_focal_px = 800.0
+# 大角度直线走廊 + 两段柔和原地对准（偏出 ±130px 才转，接近中心降速到 26 柔和收口，拉回 ±55px 恢复纯直线）
+align_enter_px = 130          # 球偏出中心 ±130px 以上才停下原地对准
+align_exit_px = 55            # 对准到中心 ±55px 内即切回纯直线奔跑（留 75px 走廊防震荡）
+align_turn_speed = 34         # 原地对准外段转速（内段 ±80px 自动降为 26）
+# 远/中距高速常数 + 近距连续减速曲线（"inverse"=反比例 | "linear"=一次函数，一行切换对比）
+near_speed_mode = "inverse"
+z_mid_cm = 40.0               # >40cm 用高速常数 chase_speed_far 全速冲刺
+inverse_curve_k = 0.35        # 反比例曲率系数（越小越早压低近距速度，更防冲过头）
+chase_speed_far = 85          # 远/中距高速常数
+chase_speed_mid = 58          # 40cm 切入近距减速曲线的衔接速度
+chase_speed_near = 22         # 贴近抓球点时的最低柔和速度（绝不撞飞球）
+search_speed = 36             # 找球 / 找桶统一原地稳转速度
+bucket_search_speed = 36      # 与找球转速保持一致
+missed_search_speed = 26      # 空抓后 2 秒内降速慢找的转速
+missed_slow_search_ms = 2000  # 空抓后降速找球持续时间（超时未找到自动切回正常转速）
+backward_speed = 60           # 桶旁放球后退 / 太近后退
+turn_reverse = false
+# 近距离防卡死持续微挪（车停在球前静摩擦卡住时连推 crawl_ms 脱困）
+crawl_speed = 44
+crawl_after_frames = 6
+crawl_ms = 180
+
+# ── 网球纯视觉颜色 + 圆形度过滤参数（切掉碎点与顶边背景杂物，1.5m 内真网球稳检出）──
+[ball]
+hue_min = 42                  # 荧光黄绿 H 下限（实拍球亮 45~76°、暗 54~85°）
+hue_max = 92                  # 荧光黄绿 H 上限
+min_sat = 85                  # 饱和度下限（滤掉低饱和背景杂光）
+min_val = 55                  # 亮度下限（兼顾暗影网球与抗干扰）
+max_val = 255                 # 亮度上限（0~255）
+min_area_fullres = 900        # 约 30×30px：彻底切掉 22~40px 小反光点，1.5m 内真网球轻松检出
+max_area_ratio = 0.70         # 最大面积比
+min_aspect = 0.55             # 接近正圆
+max_aspect = 1.75             # 长宽比上限
+min_fill_ratio = 0.58         # 实心度下限（过滤松散杂斑）
+roi_top_ratio = 0.0
+roi_bottom_ratio = 1.0
+
+[grab]
+z_grab_cm = 16.0              # 6cm 网球针孔测距停车下爪距离（cm），想早/晚 1cm 直接改厘米数
+z_too_close_cm = 11.5         # 过近后退阈值（cm）
+clip_aspect_px = 55.0         # 仅在刚体球严重削矮 (w-h > 55px) 时判裁切
+area_filter_alpha = 0.4
+grab_confirm_ms = 40          # 到位即刹停下爪
+grab_backoff_ms = 180
+backoff_settle_ms = 200
+grab_backoff_retry_max = 2
+missed_backoff_ms = 250       # 空抓张爪后短后退脱离球身，再进 2 秒降速找球
+
+# ── 红桶纯视觉颜色 + 追桶放球参数（对准桶口正上方、足够近再松爪）──
+[bucket]
+chase_bucket = true
+# 红色横跨 0°/360° 接缝：匹配 H >= hue_min 或 H <= hue_max
+hue_min = 315                 # 红色下界（覆盖暗处/阴影偏紫红）
+hue_max = 18                  # 红色上界（覆盖暖光偏橙红桶边，配合高实心度防纸箱/皮肤误检）
+min_sat = 80                  # 饱和度下限（实拍红桶 S 中位 217~224）
+min_val = 35                  # 亮度下限（暗光阴影里也能认出红桶）
+max_val = 255
+min_area_fullres = 1500       # 远桶更早检出，同时过滤小杂斑
+max_area_ratio = 0.95         # 允许贴近桶口时占满画面 80%+ 不被过滤
+min_aspect = 0.30
+max_aspect = 3.0
+min_fill_ratio = 0.58         # 实心度下限（实拍真红桶 0.74~1.00，彻底切掉 0.34~0.44 散碎红杂物）
+roi_top_ratio = 0.02          # 仅屏蔽最顶 2%，不裁切远/近红桶上沿
+roi_bottom_ratio = 1.0
+k_turn = 55.0
+max_bias = 24
+center_dead_zone = 20
+approach_speed = 75           # 追桶高速直冲
+brake_speed = 44              # 近桶减速不磨蹭，稳而干脆送到桶口上方
+# 按与原厂一致的 bbox 面积比标定（实拍 calib_08 桶沿=0.315，calib_07 贴桶=0.718）：
+area_brake = 0.38             # 到桶前再切中速，避免过早龟爬
+area_deposit = 0.80           # 比 0.72 再深入约 3cm 到桶口正上方再刹停松爪
+deposit_center_margin = 100   # 必须居中对准桶口才松爪，桶在画面边上绝不提前松手
+brake_ms = 250
+deposit_ms = 600              # 只松爪后等 600ms 让球干净落桶
+deposit_backoff_ms = 600      # 放球后在桶旁倒退 600ms 离开桶沿
+find_flip_ms = 8000           # 找桶单向转超 8 秒自动换向防死转
+
+# ── 机械臂：统一采用原厂高抬持球姿势 (150°, 95°) + 100% 原厂硬件安全时序 ──
+[arm]
+id2_angle_open = 140.0        # 夹爪张开
+id2_angle_close = 40.0        # 夹爪闭合
+angle_max = 270.0
+pulse_min = 500
+pulse_max = 2500
+# 统一采用原厂高抬持球姿势：既是待抓位也是高抬持球位，找桶/追桶全程不动臂，高度直接越过桶沿落桶！
+servo0_ready = 150.0
+servo1_ready = 95.0
+servo0_grab = 235.0
+servo1_grab = 85.0
+grab_verify = true
+grab_close_tolerance_deg = 15.0
+# 100% 原厂舵机时序，绝不缩水、运动中绝不发 PRAD 打断
+grab_move_time_ms = 1000
+grab_settle_pre_close_ms = 1500
+grab_settle_close_ms = 1000
+grab_settle_lift_ms = 1200
+
+[motor]
+speed_scale = 50
+min_speed = 22
+ppr = 4680
+pwm_freq = 20000

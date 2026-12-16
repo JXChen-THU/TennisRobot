@@ -1,0 +1,1 @@
+/root/akars /root/yolov8n_tennis_v4.cvimodel --motor /dev/ttyS1 --arm /dev/ttyS2 $1

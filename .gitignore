@@ -1,1 +1,9 @@
 /target/
+toolchains/board-sysroot/
+toolchains/xuantie-v3.4.0/
+toolchains/.cache/
+toolchains/.extract.*/
+toolchains/xuantie-v3.4.0.tmp.*/
+*.img
+*.bmp
+*.log
