@@ -1,224 +1,492 @@
-use akars::arm::Arm;
-use akars::camera::UsbCamera;
+//! akars 纯色高速网球拾取与放桶程序入口。
+//!
+//! 子命令：
+//! - `akars`（或 `akars hunt`）：主模式，自动找球 → 追球 → 一步抓球 → 转圈找红桶 → 追桶 → 松爪放球 → 倒退归位
+//! - `akars sample [--target ball|bucket] [--frames 30]`：现场 10 秒采样当前画面中心 HSV 分布与检出框
+//! - `akars armtest <servo0> <servo1> <servo2> [--time MS]`：单独调 3 个舵机角度
+//! - `akars motortest [--speed N]`：架空车轮测试前后刹停
+
 use akars::config::{self, DEFAULT_CONFIG_PATH};
-use akars::motor::{Motor, MotorConfig};
-use akars::robot::{RobotConfig, install_signal_handlers, run_tennis_hunter};
-use akars::tpu::{InferenceConfig, open_model};
-use akars::web::{WebConfig, serve};
+use akars::hw::arm::Arm;
+use akars::hw::camera::UsbCamera;
+use akars::hw::linux::sync_disk;
+use akars::hw::motor::{Motor, MotorConfig};
+use akars::robot::{install_signal_handlers, run_hunter};
+use akars::vision::{
+    VisionScratch, detect_target, sample_center_hsv, write_i422_as_bmp,
+};
 use std::env;
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
-#[derive(Debug)]
-struct Cli {
-    model: PathBuf,
-    camera: String,
-    motor: String,
-    arm: String,
-    frames: Option<u64>,
-    classes: i32,
-    conf: f32,
-    iou: f32,
-    config: PathBuf,
-}
-
-/// Arguments for the standalone TPU inference test: run a model on a single
-/// image file and write an annotated result image.
-#[derive(Debug)]
-struct DetectCli {
-    model: PathBuf,
-    input: PathBuf,
-    output: PathBuf,
-    classes: i32,
-    conf: f32,
-    iou: f32,
-}
-
-/// Arguments for the camera capture test: grab a single frame and save it,
-/// discarding the first few frames so the sensor's exposure/white-balance can
-/// settle (warm up).
-#[derive(Debug)]
-struct CaptureCli {
-    camera: String,
-    output: PathBuf,
-    warmup: u32,
-    /// `--bucket`:额外跑一遍桶色检测,用来对着真桶标定颜色/距离,不用开整车。
-    bucket: bool,
-}
-
-/// Arguments for manual arm debugging: set all three servo angles directly.
-#[derive(Debug)]
-struct ArmTestCli {
-    arm: String,
-    servo0: f32,
-    servo1: f32,
-    servo2: f32,
-    time_ms: i32,
-    config: PathBuf,
-}
-
-/// Arguments for the direct chassis test: drive/brake/reverse phases through
-/// the same `Motor::open` handshake the hunter uses, so wheel direction can
-/// be observed without the camera/TPU pipeline.
-#[derive(Debug)]
-struct MotorTestCli {
-    motor: String,
-    speed: i32,
-    config: PathBuf,
-}
-
-#[derive(Debug)]
-enum Command {
-    Hunt(Cli),
-    Serve(WebConfig),
-    Detect(DetectCli),
-    Capture(CaptureCli),
-    ArmTest(ArmTestCli),
-    MotorTest(MotorTestCli),
-}
-
-impl Default for Cli {
-    fn default() -> Self {
-        Self {
-            model: PathBuf::new(),
-            camera: "/dev/cvi-usb-camera0".to_string(),
-            motor: "/dev/ttyS3".to_string(),
-            arm: "/dev/ttyS2".to_string(),
-            frames: None,
-            classes: 1,
-            conf: 0.5,
-            iou: 0.5,
-            config: PathBuf::from(DEFAULT_CONFIG_PATH),
-        }
-    }
-}
-
-impl Default for DetectCli {
-    fn default() -> Self {
-        Self {
-            model: PathBuf::new(),
-            input: PathBuf::new(),
-            output: PathBuf::from("detect_out.jpg"),
-            classes: 1,
-            conf: 0.5,
-            iou: 0.5,
-        }
-    }
-}
-
-impl Default for CaptureCli {
-    fn default() -> Self {
-        Self {
-            camera: "/dev/cvi-usb-camera0".to_string(),
-            output: PathBuf::from("capture.jpg"),
-            warmup: 30,
-            bucket: false,
-        }
-    }
-}
-
-impl Default for ArmTestCli {
-    fn default() -> Self {
-        Self {
-            arm: "/dev/ttyS2".to_string(),
-            servo0: 0.0,
-            servo1: 0.0,
-            servo2: 0.0,
-            time_ms: 1000,
-            config: PathBuf::from(DEFAULT_CONFIG_PATH),
-        }
-    }
-}
+const CALIBRATE_FLAG_PATH: &str = "/root/CALIBRATE";
 
 fn main() {
-    let command = match parse_cli(env::args().skip(1)) {
-        Ok(command) => command,
-        Err(message) => {
-            eprintln!("{message}");
-            print_usage();
-            std::process::exit(2);
-        }
-    };
-
-    match command {
-        Command::Hunt(cli) => {
-            install_signal_handlers();
-            run_hunt(cli);
-        }
-        Command::Serve(web) => {
-            config::init(config::load(&web.config_path));
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("failed to build tokio runtime");
-            if let Err(err) = runtime.block_on(serve(web)) {
-                eprintln!("[web] server failed: {err}");
-                std::process::exit(1);
-            }
-        }
-        Command::Detect(cli) => run_detect(cli),
-        Command::Capture(cli) => run_capture(cli),
-        Command::ArmTest(cli) => run_armtest(cli),
-        Command::MotorTest(cli) => run_motortest(cli),
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("calib") => run_calib_cli(&args[1..]),
+        Some("sample") => run_sample(&args[1..]),
+        Some("armtest") => run_armtest(&args[1..]),
+        Some("motortest") => run_motortest(&args[1..]),
+        Some("hunt") => run_hunt_cli(&args[1..]),
+        Some("-h") | Some("--help") => print_usage(),
+        _ => run_hunt_cli(&args),
     }
 }
 
-fn run_armtest(cli: ArmTestCli) {
-    config::init(config::load(&cli.config));
-    let mut arm = match Arm::open(&cli.arm, 115200) {
-        Ok(arm) => arm,
-        Err(err) => {
-            eprintln!("[armtest] failed to open {}: {err}", cli.arm);
-            std::process::exit(1);
-        }
-    };
-
-    let time_ms = cli.time_ms.clamp(0, 10_000);
-    arm.set_angle(0, cli.servo0, time_ms);
-    arm.set_angle(1, cli.servo1, time_ms);
-    arm.set_angle(2, cli.servo2, time_ms);
-
+fn print_usage() {
     eprintln!(
-        "[armtest] sent: servo0={:.1} servo1={:.1} servo2={:.1} time_ms={}",
-        cli.servo0, cli.servo1, cli.servo2, time_ms
+        "Usage:
+  akars [hunt] [--camera DEV] [--motor DEV] [--arm DEV] [--config PATH]
+  akars calib [--shots N] [--out-dir DIR] [--camera DEV] [--config PATH]
+  akars sample [--target ball|bucket] [--frames N] [--camera DEV] [--config PATH]
+  akars armtest <servo0> <servo1> <servo2> [--time MS] [--arm DEV] [--config PATH]
+  akars motortest [--speed N] [--motor DEV] [--config PATH]"
     );
 }
 
-fn run_motortest(cli: MotorTestCli) {
-    use std::time::{Duration, Instant};
+fn run_hunt_cli(args: &[String]) {
+    let mut camera_dev = "/dev/cvi-usb-camera0".to_string();
+    let mut motor_dev = "/dev/ttyS1".to_string();
+    let mut arm_dev = "/dev/ttyS2".to_string();
+    let mut config_path = PathBuf::from(DEFAULT_CONFIG_PATH);
 
-    config::init(config::load(&cli.config));
-    let motor_file = config::get().motor;
-    let motor_config = MotorConfig {
-        device: cli.motor.clone(),
-        speed_scale: motor_file.speed_scale,
-        min_speed: motor_file.min_speed,
-        ppr: motor_file.ppr,
-        pwm_freq: motor_file.pwm_freq,
-    };
-    let mut motor = match Motor::open(&motor_config) {
-        Ok(motor) => motor,
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--camera" if i + 1 < args.len() => {
+                camera_dev = args[i + 1].clone();
+                i += 2;
+            }
+            "--motor" if i + 1 < args.len() => {
+                motor_dev = args[i + 1].clone();
+                i += 2;
+            }
+            "--arm" if i + 1 < args.len() => {
+                arm_dev = args[i + 1].clone();
+                i += 2;
+            }
+            "--config" if i + 1 < args.len() => {
+                config_path = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            // 兼容旧 /root/run.sh 传入的 .cvimodel 位置参数与 --frames/--classes/--conf/--iou
+            "--frames" | "--classes" | "--conf" | "--iou" if i + 1 < args.len() => {
+                i += 2;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    install_signal_handlers();
+    config::init(config::load(&config_path));
+
+    let camera = match UsbCamera::open(&camera_dev) {
+        Ok(cam) => {
+            let info = cam.info();
+            eprintln!(
+                "[camera] opened {camera_dev}: {}x{} connected={}",
+                info.width, info.height, info.connected
+            );
+            cam
+        }
         Err(err) => {
-            eprintln!("[motortest] failed to open {}: {err}", cli.motor);
+            eprintln!("[camera] failed to open {camera_dev}: {err}");
             std::process::exit(1);
         }
     };
 
-    let speed = cli.speed.clamp(1, 100);
-    // 每 100ms 重发目标转速(与主循环同模式):ESP32 锁存目标值,重发只是保险,
-    // 同时避开“发一次就被看门狗/自动复位吐掉”的歧义。相位名先打出来,方便
-    // 盯轮子的人对齐时间轴报现象。
-    let phases: [(&str, Duration); 4] = [
+    // 免串口静音标定开关：只要 /root/CALIBRATE 存在，绝不打开电机/机械臂，静音拍图+HSV落盘！
+    if Path::new(CALIBRATE_FLAG_PATH).exists() {
+        eprintln!("[calib] {CALIBRATE_FLAG_PATH} detected -> entering silent calibration (motors/arm untouched)");
+        run_calib(camera, Path::new("/root"), 12);
+        return;
+    }
+
+    let mf = config::get().motor;
+    let motor = match Motor::open(&MotorConfig {
+        device: motor_dev.clone(),
+        speed_scale: mf.speed_scale,
+        min_speed: mf.min_speed,
+        ppr: mf.ppr,
+        pwm_freq: mf.pwm_freq,
+    }) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("[motor] failed to open {motor_dev}: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let arm = match Arm::open(&arm_dev, 115200) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("[arm] failed to open {arm_dev}: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    run_hunter(camera, motor, arm);
+}
+
+fn run_calib_cli(args: &[String]) {
+    let mut shots = 12u32;
+    let mut out_dir = PathBuf::from("/root");
+    let mut camera_dev = "/dev/cvi-usb-camera0".to_string();
+    let mut config_path = PathBuf::from(DEFAULT_CONFIG_PATH);
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--shots" if i + 1 < args.len() => {
+                shots = args[i + 1].parse().unwrap_or(12).clamp(1, 30);
+                i += 2;
+            }
+            "--out-dir" if i + 1 < args.len() => {
+                out_dir = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            "--camera" if i + 1 < args.len() => {
+                camera_dev = args[i + 1].clone();
+                i += 2;
+            }
+            "--config" if i + 1 < args.len() => {
+                config_path = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+
+    install_signal_handlers();
+    config::init(config::load(&config_path));
+
+    let camera = match UsbCamera::open(&camera_dev) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("[calib] failed to open {camera_dev}: {err}");
+            std::process::exit(1);
+        }
+    };
+    run_calib(camera, &out_dir, shots);
+}
+
+/// 免串口静音拍图标定：绝不触碰电机与舵机，定时拍 BMP 原图 + 球/桶检出 + 中心 HSV 落盘并 sync。
+fn run_calib(mut camera: UsbCamera, out_dir: &Path, shots: u32) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let log_path = out_dir.join("calib.log");
+    let mut log = match OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&log_path)
+    {
+        Ok(f) => Some(f),
+        Err(err) => {
+            eprintln!("[calib] failed to create {}: {err}", log_path.display());
+            None
+        }
+    };
+
+    let cfg = config::get();
+    let ball_lut = cfg.ball.build_lut();
+    let ball_filter = cfg.ball.filter();
+    let bucket_lut = cfg.bucket.build_lut();
+    let bucket_filter = cfg.bucket.filter();
+    let mut scratch = VisionScratch::default();
+
+    let header = format!(
+        "[calib] start shots={shots} ball(H=[{},{}] S>={} V>={}) bucket(H=[{},{}] S>={} V>={})\n",
+        cfg.ball.hue_min,
+        cfg.ball.hue_max,
+        cfg.ball.min_sat,
+        cfg.ball.min_val,
+        cfg.bucket.hue_min,
+        cfg.bucket.hue_max,
+        cfg.bucket.min_sat,
+        cfg.bucket.min_val,
+    );
+    eprint!("{header}");
+    if let Some(f) = log.as_mut() {
+        let _ = f.write_all(header.as_bytes());
+        let _ = f.flush();
+    }
+    sync_disk();
+
+    // 预热 10 帧等自动曝光与白平衡收敛
+    for _ in 0..10 {
+        let _ = camera.get_frame_reuse();
+        thread::sleep(Duration::from_millis(60));
+    }
+
+    for idx in 1..=shots {
+        if akars::robot::stop_requested() {
+            break;
+        }
+        let frame = match camera.get_frame_reuse() {
+            Ok(f) => f,
+            Err(err) => {
+                let msg = format!("[calib] shot {idx:02} camera error: {err}\n");
+                eprint!("{msg}");
+                if let Some(f) = log.as_mut() {
+                    let _ = f.write_all(msg.as_bytes());
+                    let _ = f.flush();
+                }
+                sync_disk();
+                thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+        };
+
+        let w = frame.width as i32;
+        let h = frame.height as i32;
+        let ball_blob = detect_target(frame.pixels, w, h, &ball_lut, &ball_filter, &mut scratch);
+        let bucket_blob =
+            detect_target(frame.pixels, w, h, &bucket_lut, &bucket_filter, &mut scratch);
+        let stats = sample_center_hsv(frame.pixels, w, h, 45, 55);
+
+        let bmp_path = out_dir.join(format!("calib_{idx:02}.bmp"));
+        let bmp_ok = write_i422_as_bmp(frame.pixels, frame.width as u32, frame.height as u32, &bmp_path)
+            .is_ok();
+
+        let line = format!(
+            "shot={idx:02} ts={}ms bmp={} center_HSV(H={:.1}[{}/{}/{}] S={}/{}/{} V={}/{}/{} n={}) ball={:?} bucket={:?}\n",
+            idx * 2500,
+            if bmp_ok { "ok" } else { "err" },
+            stats.hue_mean,
+            stats.hue_p10,
+            stats.hue_p50,
+            stats.hue_p90,
+            stats.sat_p10,
+            stats.sat_p50,
+            stats.sat_p90,
+            stats.val_p10,
+            stats.val_p50,
+            stats.val_p90,
+            stats.count,
+            ball_blob,
+            bucket_blob,
+        );
+        eprint!("{line}");
+        if let Some(f) = log.as_mut() {
+            let _ = f.write_all(line.as_bytes());
+            let _ = f.flush();
+        }
+        // 每拍完一张立刻 sync 落盘，随时断电都不会丢数据或损坏文件系统
+        sync_disk();
+
+        if idx < shots {
+            thread::sleep(Duration::from_millis(2500));
+        }
+    }
+
+    let done = "[calib] done (motors/arm untouched, safe to power off)\n";
+    eprint!("{done}");
+    if let Some(f) = log.as_mut() {
+        let _ = f.write_all(done.as_bytes());
+        let _ = f.flush();
+    }
+    sync_disk();
+}
+
+fn run_sample(args: &[String]) {
+    let mut target = "ball".to_string();
+    let mut frames = 30u32;
+    let mut camera_dev = "/dev/cvi-usb-camera0".to_string();
+    let mut config_path = PathBuf::from(DEFAULT_CONFIG_PATH);
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" if i + 1 < args.len() => {
+                target = args[i + 1].clone();
+                i += 2;
+            }
+            "--frames" if i + 1 < args.len() => {
+                frames = args[i + 1].parse().unwrap_or(30);
+                i += 2;
+            }
+            "--camera" if i + 1 < args.len() => {
+                camera_dev = args[i + 1].clone();
+                i += 2;
+            }
+            "--config" if i + 1 < args.len() => {
+                config_path = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+
+    config::init(config::load(&config_path));
+    let mut camera = match UsbCamera::open(&camera_dev) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("[sample] failed to open {camera_dev}: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    // 预热 5 帧让自动曝光/白平衡稳定
+    for _ in 0..5 {
+        let _ = camera.get_frame_reuse();
+    }
+
+    let cfg = config::get();
+    let is_bucket = target.eq_ignore_ascii_case("bucket");
+    let lut = if is_bucket {
+        cfg.bucket.build_lut()
+    } else {
+        cfg.ball.build_lut()
+    };
+    let filter = if is_bucket {
+        cfg.bucket.filter()
+    } else {
+        cfg.ball.filter()
+    };
+    let mut scratch = VisionScratch::default();
+    let mut hits = 0u32;
+
+    for idx in 1..=frames {
+        let Ok(frame) = camera.get_frame_reuse() else {
+            continue;
+        };
+        let w = frame.width as i32;
+        let h = frame.height as i32;
+        let blob = detect_target(frame.pixels, w, h, &lut, &filter, &mut scratch);
+        if blob.is_some() {
+            hits += 1;
+        }
+        if idx == frames {
+            let last_stats = sample_center_hsv(frame.pixels, w, h, 35, 35);
+            eprintln!(
+                "[sample] target={target} ({w}x{h}) hits={hits}/{frames} last_blob={blob:?}"
+            );
+            eprintln!(
+                "[sample] center HSV (n={}): H mean={:.1}deg p10={} p50={} p90={} | S p10={} p50={} p90={} | V p10={} p50={} p90={}",
+                last_stats.count,
+                last_stats.hue_mean,
+                last_stats.hue_p10,
+                last_stats.hue_p50,
+                last_stats.hue_p90,
+                last_stats.sat_p10,
+                last_stats.sat_p50,
+                last_stats.sat_p90,
+                last_stats.val_p10,
+                last_stats.val_p50,
+                last_stats.val_p90,
+            );
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn run_armtest(args: &[String]) {
+    let mut arm_dev = "/dev/ttyS2".to_string();
+    let mut config_path = PathBuf::from(DEFAULT_CONFIG_PATH);
+    let mut time_ms = 1000i32;
+    let mut angles: Vec<f32> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--arm" if i + 1 < args.len() => {
+                arm_dev = args[i + 1].clone();
+                i += 2;
+            }
+            "--config" if i + 1 < args.len() => {
+                config_path = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            "--time" if i + 1 < args.len() => {
+                time_ms = args[i + 1].parse().unwrap_or(1000);
+                i += 2;
+            }
+            other => {
+                if let Ok(v) = other.parse::<f32>() {
+                    angles.push(v);
+                }
+                i += 1;
+            }
+        }
+    }
+    if angles.len() != 3 {
+        eprintln!("Usage: akars armtest <servo0> <servo1> <servo2> [--time MS]");
+        std::process::exit(2);
+    }
+
+    config::init(config::load(&config_path));
+    let mut arm = match Arm::open(&arm_dev, 115200) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("[armtest] failed to open {arm_dev}: {err}");
+            std::process::exit(1);
+        }
+    };
+    arm.set_pose_raw(angles[0], angles[1], angles[2], time_ms.clamp(0, 10_000));
+    eprintln!(
+        "[armtest] sent servo0={:.1} servo1={:.1} servo2={:.1} time_ms={}",
+        angles[0],
+        angles[1],
+        angles[2],
+        time_ms.clamp(0, 10_000)
+    );
+}
+
+fn run_motortest(args: &[String]) {
+    let mut motor_dev = "/dev/ttyS1".to_string();
+    let mut config_path = PathBuf::from(DEFAULT_CONFIG_PATH);
+    let mut speed = 25i32;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--motor" if i + 1 < args.len() => {
+                motor_dev = args[i + 1].clone();
+                i += 2;
+            }
+            "--config" if i + 1 < args.len() => {
+                config_path = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            "--speed" if i + 1 < args.len() => {
+                speed = args[i + 1].parse().unwrap_or(25);
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+
+    config::init(config::load(&config_path));
+    let mf = config::get().motor;
+    let mut motor = match Motor::open(&MotorConfig {
+        device: motor_dev.clone(),
+        speed_scale: mf.speed_scale,
+        min_speed: mf.min_speed,
+        ppr: mf.ppr,
+        pwm_freq: mf.pwm_freq,
+    }) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("[motortest] failed to open {motor_dev}: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let speed = speed.clamp(1, 100);
+    let phases = [
         ("FORWARD", Duration::from_secs(2)),
         ("BRAKE", Duration::from_secs(1)),
         ("BACKWARD", Duration::from_secs(2)),
         ("STOP", Duration::from_millis(300)),
     ];
     for (label, dur) in phases {
-        eprintln!(
-            "[motortest] PHASE_{label} speed={speed} for {}ms",
-            dur.as_millis()
-        );
+        eprintln!("[motortest] {label} speed={speed} {}ms", dur.as_millis());
         let until = Instant::now() + dur;
         while Instant::now() < until {
             match label {
@@ -227,528 +495,7 @@ fn run_motortest(cli: MotorTestCli) {
                 "BACKWARD" => motor.drive(-speed, -speed),
                 _ => motor.standby(),
             }
-            std::thread::sleep(Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(100));
         }
     }
-    eprintln!("[motortest] done; sending CMD_RESET via drop");
-}
-
-fn parse_motortest_cli(args: impl Iterator<Item = String>) -> Result<MotorTestCli, String> {
-    let mut cli = MotorTestCli {
-        motor: "/dev/ttyS1".to_string(),
-        speed: 20,
-        config: PathBuf::from(DEFAULT_CONFIG_PATH),
-    };
-    let mut args = args.peekable();
-
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print_motortest_usage();
-                std::process::exit(0);
-            }
-            "--motor" => cli.motor = take_value(&mut args, "--motor")?,
-            "--config" => cli.config = PathBuf::from(take_value(&mut args, "--config")?),
-            "--speed" => {
-                cli.speed = take_value(&mut args, "--speed")?
-                    .parse()
-                    .map_err(|_| "--speed expects an integer (1..100)".to_string())?;
-            }
-            value if value.starts_with('-') => {
-                return Err(format!("unknown motortest option: {value}"));
-            }
-            value => return Err(format!("unexpected motortest argument: {value}")),
-        }
-    }
-    Ok(cli)
-}
-
-fn print_motortest_usage() {
-    eprintln!(
-        "Usage: akars motortest [--motor DEV] [--speed N] [--config PATH]\n\nRuns timed drive/brake/reverse phases straight through the motor protocol\nso wheel direction can be observed with the car lifted. The car MOVES if\nit is on the ground: lift the wheels first.\n\nDefaults:\n  --motor /dev/ttyS1\n  --speed 20\n  --config /root/akars.toml"
-    );
-}
-
-fn run_hunt(cli: Cli) {
-    config::init(config::load(&cli.config));
-    let camera = match UsbCamera::open(&cli.camera) {
-        Ok(camera) => {
-            let info = camera.info();
-            eprintln!(
-                "[camera] opened {}: {}x{} format={} connected={}",
-                cli.camera, info.width, info.height, info.format, info.connected
-            );
-            camera
-        }
-        Err(err) => {
-            eprintln!("[camera] failed to open {}: {err}", cli.camera);
-            std::process::exit(1);
-        }
-    };
-
-    let model = match open_model(&cli.model) {
-        Ok(model) => model,
-        Err(err) => {
-            eprintln!("[tpu] failed to open model {}: {err}", cli.model.display());
-            std::process::exit(1);
-        }
-    };
-    eprintln!("[dbg] model opened, opening motor {} ...", cli.motor);
-
-    let motor_file = config::get().motor;
-    let motor_config = MotorConfig {
-        device: cli.motor.clone(),
-        speed_scale: motor_file.speed_scale,
-        min_speed: motor_file.min_speed,
-        ppr: motor_file.ppr,
-        pwm_freq: motor_file.pwm_freq,
-    };
-    let motor = match Motor::open(&motor_config) {
-        Ok(motor) => motor,
-        Err(err) => {
-            eprintln!("[motor] failed to open {}: {err}", cli.motor);
-            std::process::exit(1);
-        }
-    };
-    eprintln!("[dbg] motor opened, opening arm {} ...", cli.arm);
-
-    let arm = match Arm::open(&cli.arm, 115200) {
-        Ok(arm) => arm,
-        Err(err) => {
-            eprintln!("[arm] failed to open {}: {err}", cli.arm);
-            std::process::exit(1);
-        }
-    };
-    eprintln!("[dbg] arm opened, entering tennis hunter ...");
-
-    // 抓取/放桶序列跨好几秒,帧数上限会在流程中途把它截断,所以这里不再生效。
-    // --frames 仍然接受,让已有的调用方(rootfs test_runner.sh、benchmark)不改也能跑。
-    if cli.frames.is_some() {
-        eprintln!("[dbg] --frames is ignored; the hunter runs until stopped");
-    }
-
-    let robot_config = RobotConfig {
-        inference: InferenceConfig {
-            classes_num: cli.classes,
-            confidence_threshold: cli.conf,
-            iou_threshold: cli.iou,
-        },
-    };
-
-    run_tennis_hunter(camera, model, motor, arm, robot_config);
-}
-
-fn run_detect(cli: DetectCli) {
-    let image = match std::fs::read(&cli.input) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            eprintln!("[detect] failed to read {}: {err}", cli.input.display());
-            std::process::exit(1);
-        }
-    };
-
-    let mut model = match open_model(&cli.model) {
-        Ok(model) => model,
-        Err(err) => {
-            eprintln!("[tpu] failed to open model {}: {err}", cli.model.display());
-            std::process::exit(1);
-        }
-    };
-
-    let config = InferenceConfig {
-        classes_num: cli.classes,
-        confidence_threshold: cli.conf,
-        iou_threshold: cli.iou,
-    };
-
-    match model.detect_image(&image, &cli.output, config) {
-        Ok(detections) => {
-            eprintln!(
-                "[detect] {} detection(s) on {}",
-                detections.len(),
-                cli.input.display()
-            );
-            for (i, d) in detections.iter().enumerate() {
-                eprintln!(
-                    "  #{i} class={} score={:.3} box=(cx={:.1}, cy={:.1}, w={:.1}, h={:.1})",
-                    d.cls, d.score, d.bbox.x, d.bbox.y, d.bbox.w, d.bbox.h
-                );
-            }
-            eprintln!(
-                "[detect] annotated image written to {}",
-                cli.output.display()
-            );
-        }
-        Err(err) => {
-            eprintln!("[detect] inference failed: {err}");
-            std::process::exit(1);
-        }
-    }
-}
-
-fn run_capture(cli: CaptureCli) {
-    // 桶色/最小面积的标定同样要看到调好的配置:否则 `capture --bucket` 打出来的
-    // 判据和整车实际用的对不上。板端默认路径与其它子命令一致。
-    config::init(config::load(std::path::Path::new(DEFAULT_CONFIG_PATH)));
-    let mut camera = match UsbCamera::open(&cli.camera) {
-        Ok(camera) => {
-            let info = camera.info();
-            eprintln!(
-                "[capture] opened {}: {}x{} format={} connected={}",
-                cli.camera, info.width, info.height, info.format, info.connected
-            );
-            camera
-        }
-        Err(err) => {
-            eprintln!("[capture] failed to open {}: {err}", cli.camera);
-            std::process::exit(1);
-        }
-    };
-
-    // Discard the first few frames so the sensor's auto exposure / white
-    // balance can settle before we keep one.
-    for i in 0..cli.warmup {
-        if let Err(err) = camera.get_frame() {
-            eprintln!("[capture] warm-up frame {i} failed: {err}");
-            std::process::exit(1);
-        }
-    }
-    if cli.warmup > 0 {
-        eprintln!("[capture] discarded {} warm-up frame(s)", cli.warmup);
-    }
-
-    let frame = match camera.get_frame() {
-        Ok(frame) => frame,
-        Err(err) => {
-            eprintln!("[capture] failed to capture frame: {err}");
-            std::process::exit(1);
-        }
-    };
-
-    // ── 桶色检测(--bucket):对着真桶标定颜色/距离,不用开整车 ──
-    if cli.bucket {
-        let (w, h) = (frame.width as i32, frame.height as i32);
-        // 本分支取帧路径固定返回 YUV422 planar。
-        let planar = akars::camera::PlanarFormat::I422;
-        let bcfg = config::get().bucket;
-        match akars::bucket::detect_bucket(&frame.pixels, w, h, planar, bcfg.min_area_fullres) {
-            Some(r) => eprintln!(
-                "[bucket] found area={:.3} ({:.0}% of frame) box=({},{},{},{}) center=({},{})",
-                r.area_ratio,
-                r.area_ratio * 100.0,
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                r.cx,
-                r.cy
-            ),
-            None => eprintln!(
-                "[bucket] not found (min_area={} full-res px)",
-                bcfg.min_area_fullres
-            ),
-        }
-        // 判不出来时最有用的一条:桶的实际色相落在哪。
-        let color = akars::bucket::target_color();
-        match akars::bucket::bucket_color_stats(&frame.pixels, w, h, planar) {
-            Some((hue, sat, val, n)) => eprintln!(
-                "[bucket] coloured pixels: mean H={hue} S={sat} V={val} (n={n}, 目标色 {} 判据 {} 且 S≥{} V≥{})",
-                color.name,
-                color.hue_window_label(),
-                color.min_sat,
-                color.min_val
-            ),
-            None => eprintln!("[bucket] no coloured pixels in view (S/V 下限全灭)"),
-        }
-    }
-
-    if let Err(err) = akars::image_bridge::save_yuv422p(
-        &frame.pixels,
-        frame.width as i32,
-        frame.height as i32,
-        &cli.output,
-    ) {
-        eprintln!("[capture] failed to write {}: {err}", cli.output.display());
-        std::process::exit(1);
-    }
-
-    eprintln!(
-        "[capture] wrote {}x{} frame to {}",
-        frame.width,
-        frame.height,
-        cli.output.display()
-    );
-}
-
-fn parse_cli(args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut args = args.peekable();
-    match args.peek().map(String::as_str) {
-        Some("serve") => {
-            args.next();
-            parse_serve_cli(args).map(Command::Serve)
-        }
-        Some("detect") => {
-            args.next();
-            parse_detect_cli(args).map(Command::Detect)
-        }
-        Some("capture") => {
-            args.next();
-            parse_capture_cli(args).map(Command::Capture)
-        }
-        Some("armtest") => {
-            args.next();
-            parse_armtest_cli(args).map(Command::ArmTest)
-        }
-        Some("motortest") => {
-            args.next();
-            parse_motortest_cli(args).map(Command::MotorTest)
-        }
-        _ => parse_hunt_cli(args).map(Command::Hunt),
-    }
-}
-
-fn parse_armtest_cli(args: impl Iterator<Item = String>) -> Result<ArmTestCli, String> {
-    let mut cli = ArmTestCli::default();
-    let mut args = args.peekable();
-    let mut positional: Vec<f32> = Vec::with_capacity(3);
-
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print_armtest_usage();
-                std::process::exit(0);
-            }
-            "--arm" => cli.arm = take_value(&mut args, "--arm")?,
-            "--config" => cli.config = PathBuf::from(take_value(&mut args, "--config")?),
-            "--time" => {
-                cli.time_ms = take_value(&mut args, "--time")?
-                    .parse()
-                    .map_err(|_| "--time expects an integer (ms)".to_string())?;
-            }
-            value if value.starts_with('-') => {
-                return Err(format!("unknown armtest option: {value}"));
-            }
-            value => {
-                if positional.len() >= 3 {
-                    return Err(format!("unexpected armtest argument: {value}"));
-                }
-                let angle = value
-                    .parse::<f32>()
-                    .map_err(|_| format!("invalid angle value: {value}"))?;
-                positional.push(angle);
-            }
-        }
-    }
-
-    if positional.len() != 3 {
-        return Err(
-            "armtest expects exactly 3 angle arguments: <servo0> <servo1> <servo2>".to_string(),
-        );
-    }
-
-    cli.servo0 = positional[0];
-    cli.servo1 = positional[1];
-    cli.servo2 = positional[2];
-    Ok(cli)
-}
-
-fn parse_hunt_cli(args: impl Iterator<Item = String>) -> Result<Cli, String> {
-    let mut cli = Cli::default();
-    let mut args = args.peekable();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print_usage();
-                std::process::exit(0);
-            }
-            "--camera" => cli.camera = take_value(&mut args, "--camera")?,
-            "--motor" => cli.motor = take_value(&mut args, "--motor")?,
-            "--arm" => cli.arm = take_value(&mut args, "--arm")?,
-            "--config" => cli.config = PathBuf::from(take_value(&mut args, "--config")?),
-            "--frames" => {
-                cli.frames = Some(
-                    take_value(&mut args, "--frames")?
-                        .parse()
-                        .map_err(|_| "--frames expects an integer".to_string())?,
-                );
-            }
-            "--classes" => {
-                cli.classes = take_value(&mut args, "--classes")?
-                    .parse()
-                    .map_err(|_| "--classes expects an integer".to_string())?;
-            }
-            "--conf" => {
-                cli.conf = take_value(&mut args, "--conf")?
-                    .parse()
-                    .map_err(|_| "--conf expects a float".to_string())?;
-            }
-            "--iou" => {
-                cli.iou = take_value(&mut args, "--iou")?
-                    .parse()
-                    .map_err(|_| "--iou expects a float".to_string())?;
-            }
-            value if value.starts_with('-') => return Err(format!("unknown option: {value}")),
-            value => {
-                if cli.model.as_os_str().is_empty() {
-                    cli.model = PathBuf::from(value);
-                } else {
-                    return Err(format!("unexpected positional argument: {value}"));
-                }
-            }
-        }
-    }
-
-    if cli.model.as_os_str().is_empty() {
-        return Err("missing cvimodel path".to_string());
-    }
-    Ok(cli)
-}
-
-fn parse_serve_cli(args: impl Iterator<Item = String>) -> Result<WebConfig, String> {
-    let mut config = WebConfig::default();
-    let mut args = args.peekable();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print_web_usage();
-                std::process::exit(0);
-            }
-            "--listen" => {
-                config.listen = take_value(&mut args, "--listen")?
-                    .parse::<SocketAddr>()
-                    .map_err(|_| {
-                        "--listen expects HOST:PORT, for example 0.0.0.0:8080".to_string()
-                    })?;
-            }
-            "--motor" => config.motor_device = take_value(&mut args, "--motor")?,
-            "--arm" => config.arm_device = take_value(&mut args, "--arm")?,
-            "--config" => config.config_path = PathBuf::from(take_value(&mut args, "--config")?),
-            "--mock" => config.mock = true,
-            value if value.starts_with('-') => {
-                return Err(format!("unknown serve option: {value}"));
-            }
-            value => return Err(format!("unexpected serve argument: {value}")),
-        }
-    }
-    Ok(config)
-}
-
-fn parse_detect_cli(args: impl Iterator<Item = String>) -> Result<DetectCli, String> {
-    let mut cli = DetectCli::default();
-    let mut positional = 0;
-    let mut args = args.peekable();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print_detect_usage();
-                std::process::exit(0);
-            }
-            "-o" | "--out" => cli.output = PathBuf::from(take_value(&mut args, "--out")?),
-            "--classes" => {
-                cli.classes = take_value(&mut args, "--classes")?
-                    .parse()
-                    .map_err(|_| "--classes expects an integer".to_string())?;
-            }
-            "--conf" => {
-                cli.conf = take_value(&mut args, "--conf")?
-                    .parse()
-                    .map_err(|_| "--conf expects a float".to_string())?;
-            }
-            "--iou" => {
-                cli.iou = take_value(&mut args, "--iou")?
-                    .parse()
-                    .map_err(|_| "--iou expects a float".to_string())?;
-            }
-            value if value.starts_with('-') => {
-                return Err(format!("unknown detect option: {value}"));
-            }
-            value => {
-                match positional {
-                    0 => cli.model = PathBuf::from(value),
-                    1 => cli.input = PathBuf::from(value),
-                    _ => return Err(format!("unexpected detect argument: {value}")),
-                }
-                positional += 1;
-            }
-        }
-    }
-
-    if cli.model.as_os_str().is_empty() {
-        return Err("missing cvimodel path".to_string());
-    }
-    if cli.input.as_os_str().is_empty() {
-        return Err("missing input image path".to_string());
-    }
-    Ok(cli)
-}
-
-fn parse_capture_cli(args: impl Iterator<Item = String>) -> Result<CaptureCli, String> {
-    let mut cli = CaptureCli::default();
-    let mut positional = 0;
-    let mut args = args.peekable();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print_capture_usage();
-                std::process::exit(0);
-            }
-            "--camera" => cli.camera = take_value(&mut args, "--camera")?,
-            "-o" | "--out" => cli.output = PathBuf::from(take_value(&mut args, "--out")?),
-            "--warmup" => {
-                cli.warmup = take_value(&mut args, "--warmup")?
-                    .parse()
-                    .map_err(|_| "--warmup expects a non-negative integer".to_string())?;
-            }
-            "--bucket" => cli.bucket = true,
-            value if value.starts_with('-') => {
-                return Err(format!("unknown capture option: {value}"));
-            }
-            value => {
-                match positional {
-                    0 => cli.output = PathBuf::from(value),
-                    _ => return Err(format!("unexpected capture argument: {value}")),
-                }
-                positional += 1;
-            }
-        }
-    }
-    Ok(cli)
-}
-
-fn take_value(
-    args: &mut std::iter::Peekable<impl Iterator<Item = String>>,
-    option: &str,
-) -> Result<String, String> {
-    args.next()
-        .ok_or_else(|| format!("{option} expects a value"))
-}
-
-fn print_usage() {
-    eprintln!(
-        "Usage:\n  akars <model.cvimodel> [--camera DEV] [--motor DEV] [--arm DEV] [--config PATH] [--frames N] [--classes N] [--conf X] [--iou X]\n  akars serve [--listen HOST:PORT] [--motor DEV] [--arm DEV] [--config PATH] [--mock]\n  akars detect <model.cvimodel> <image> [--out PATH] [--classes N] [--conf X] [--iou X]\n  akars capture [output.jpg] [--camera DEV] [--out PATH] [--warmup N]\n  akars armtest <servo0> <servo1> <servo2> [--arm DEV] [--time MS] [--config PATH]\n  akars motortest [--motor DEV] [--speed N] [--config PATH]"
-    );
-}
-
-fn print_capture_usage() {
-    eprintln!(
-        "Usage: akars capture [output.jpg] [--camera DEV] [--out PATH] [--warmup N] [--bucket]\n\nGrabs a single JPEG frame from the camera, discarding the first N frames so the\nsensor's auto exposure / white balance can settle (warm up).\n\nWith --bucket it also runs the bucket-colour detector on that frame and reports the\nblob it would chase, the area ratio (放球阈值 0.90 / 制动阈值 0.70), and the mean\nH/S/V of the coloured pixels — so the colour thresholds can be calibrated against\nthe real bucket without driving the car.\n\nDefaults:\n  --camera /dev/cvi-usb-camera0\n  --out capture.jpg\n  --warmup 30"
-    );
-}
-
-fn print_detect_usage() {
-    eprintln!(
-        "Usage: akars detect <model.cvimodel> <image> [--out PATH] [--classes N] [--conf X] [--iou X]\n\nRuns the TPU model on a single image and writes a copy with detection boxes drawn.\n\nDefaults:\n  --out detect_out.jpg\n  --classes 1\n  --conf 0.5\n  --iou 0.5"
-    );
-}
-
-fn print_web_usage() {
-    eprintln!(
-        "Usage: akars serve [--listen HOST:PORT] [--motor DEV] [--arm DEV] [--config PATH] [--mock]\n\nDefaults:\n  --listen 0.0.0.0:8080\n  --motor /dev/ttyS3\n  --arm /dev/ttyS2\n  --config /root/akars.toml"
-    );
-}
-
-fn print_armtest_usage() {
-    eprintln!(
-        "Usage: akars armtest <servo0> <servo1> <servo2> [--arm DEV] [--time MS] [--config PATH]\n\nSets three arm servo angles directly for debugging.\n\nDefaults:\n  --arm /dev/ttyS2\n  --time 1000"
-    );
 }

@@ -1,13 +1,5 @@
-pub mod arm;
-pub mod bucket;
-pub mod camera;
 pub mod config;
-pub mod detector;
-pub mod image_bridge;
-pub mod linux;
-pub mod motor;
-pub mod pinmux;
+pub mod control;
+pub mod hw;
 pub mod robot;
-pub mod serial;
-pub mod tpu;
-pub mod web;
+pub mod vision;

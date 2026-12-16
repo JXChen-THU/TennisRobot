@@ -1,4 +1,9 @@
-use crate::serial::SerialPort;
+//! ESP32 底盘电机驱动（`/dev/ttyS1`, 115200 8N1 二进制帧协议）。
+//!
+//! 帧格式：`[0xAA, 0x55, CMD, LEN, PAYLOAD..., CHK]`
+//! 校验和：`CHK = CMD ^ LEN ^ PAYLOAD[0] ^ ... ^ PAYLOAD[LEN-1]`
+
+use crate::hw::serial::SerialPort;
 use std::io;
 use std::thread;
 use std::time::Duration;
@@ -15,25 +20,13 @@ const CMD_RESET: u8 = 0xFF;
 
 const RSP_ACK: u8 = 0x80;
 
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct MotorConfig {
     pub device: String,
     pub speed_scale: i32,
     pub ppr: u16,
     pub pwm_freq: u16,
     pub min_speed: i32,
-}
-
-impl Default for MotorConfig {
-    fn default() -> Self {
-        Self {
-            device: "/dev/ttyS1".to_string(),
-            speed_scale: 85,
-            ppr: 4680,
-            pwm_freq: 20000,
-            min_speed: 15,
-        }
-    }
 }
 
 pub struct Motor {
@@ -44,29 +37,20 @@ pub struct Motor {
 
 impl Motor {
     pub fn open(config: &MotorConfig) -> io::Result<Self> {
-        // The UART pads need muxing before the port will physically transmit;
-        // the device tree enables UART1 but leaves its pins unrouted.
-        crate::pinmux::configure_for_device(&config.device);
+        crate::hw::pinmux::configure_for_device(&config.device);
         let port = SerialPort::open(&config.device, 115200, true)?;
-        eprintln!("[dbg][motor] port opened, sleeping 100ms");
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(40));
         port.flush();
-        eprintln!("[dbg][motor] flushed, sending CMD_INIT");
-
         let mut motor = Self {
             port: Some(port),
             speed_scale: config.speed_scale,
             min_speed: config.min_speed,
         };
         motor.cmd_init();
-        eprintln!("[dbg][motor] CMD_INIT done, sending CMD_CONFIG");
         motor.cmd_config(config.ppr, config.pwm_freq);
-        eprintln!("[dbg][motor] CMD_CONFIG done");
         Ok(motor)
     }
 
-    /// 无硬件桩:port=None 时所有 send_frame 自然变 no-op(已有 Option 设计)。
-    /// 仅供测试使用。
     #[cfg(test)]
     pub fn mock() -> Self {
         Self {
@@ -76,69 +60,64 @@ impl Motor {
         }
     }
 
-    pub fn forward(&mut self, speed: i32) {
-        self.drive(speed, speed);
+    /// 差速驱动：`left_speed` / `right_speed` 范围 `[-100, 100]`，正前负后。
+    /// 左转 = `(-v, +v)`，右转 = `(+v, -v)`。
+    pub fn drive(&mut self, left_speed: i32, right_speed: i32) {
+        let left = to_pwm(map_deadzone(left_speed, self.min_speed), self.speed_scale);
+        let right = to_pwm(map_deadzone(right_speed, self.min_speed), self.speed_scale);
+        self.cmd_set_speed(0, left);
+        self.cmd_set_speed(1, right);
     }
 
-    pub fn backward(&mut self, speed: i32) {
-        self.drive(-speed, -speed);
-    }
-
-    pub fn left(&mut self, speed: i32) {
-        self.drive(-speed, speed);
-    }
-
-    pub fn right(&mut self, speed: i32) {
-        self.drive(speed, -speed);
-    }
-
+    /// 主动刹车（双轮抱死）。
     pub fn brake(&mut self) {
         self.cmd_brake(0);
         self.cmd_brake(1);
     }
 
+    /// 滑行停止（双轮自由停转）。
     pub fn standby(&mut self) {
         self.cmd_stop(0);
         self.cmd_stop(1);
     }
 
-    pub fn drive(&mut self, left_speed: i32, right_speed: i32) {
-        let left = to_pwm(map_deadzone(left_speed, self.min_speed), self.speed_scale);
-        let right = to_pwm(map_deadzone(right_speed, self.min_speed), self.speed_scale);
-        self.cmd_set_speeds(left, right);
+    /// 按墙钟持续发差速速度 `ms` 毫秒（每 50ms 保活重发），到点自动停发。
+    pub fn drive_for(&mut self, left: i32, right: i32, ms: u64) {
+        let deadline = std::time::Instant::now() + Duration::from_millis(ms);
+        loop {
+            self.drive(left, right);
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return;
+            }
+            thread::sleep((deadline - now).min(Duration::from_millis(50)));
+        }
     }
 
     fn cmd_init(&mut self) {
         self.send_frame(CMD_INIT, &[]);
-        match self.recv_frame(Duration::from_millis(500)) {
-            Ok(Some((RSP_ACK, _))) => eprintln!("[motor] CMD_INIT: got ACK, ESP32 is responding"),
-            Ok(Some((cmd, _))) => {
-                eprintln!("[motor] CMD_INIT: unexpected reply 0x{cmd:02X} (not ACK)")
-            }
-            Ok(None) => eprintln!(
-                "[motor] CMD_INIT: NO REPLY (timeout) — ESP32 not talking on this port/wiring"
-            ),
-            Err(err) => eprintln!("[motor] CMD_INIT: serial read error: {err}"),
+        match self.recv_frame(Duration::from_millis(120)) {
+            Ok(Some((RSP_ACK, _))) => eprintln!("[motor] CMD_INIT ACK ok"),
+            Ok(Some((cmd, _))) => eprintln!("[motor] CMD_INIT unexpected reply 0x{cmd:02X}"),
+            Ok(None) => eprintln!("[motor] CMD_INIT timeout (no reply)"),
+            Err(err) => eprintln!("[motor] CMD_INIT read error: {err}"),
         }
     }
 
     fn cmd_config(&mut self, ppr: u16, pwm_freq: u16) {
-        let mut payload = [0u8; 4];
-        put_be16(&mut payload[0..2], ppr);
-        put_be16(&mut payload[2..4], pwm_freq);
+        let payload = [
+            (ppr >> 8) as u8,
+            ppr as u8,
+            (pwm_freq >> 8) as u8,
+            pwm_freq as u8,
+        ];
         self.send_frame(CMD_CONFIG, &payload);
-        let _ = self.recv_frame(Duration::from_millis(500));
-    }
-
-    fn cmd_set_speeds(&mut self, left_pwm: i16, right_pwm: i16) {
-        self.cmd_set_speed(0, left_pwm);
-        self.cmd_set_speed(1, right_pwm);
+        let _ = self.recv_frame(Duration::from_millis(80));
     }
 
     fn cmd_set_speed(&mut self, motor_id: u8, pwm: i16) {
         let raw = pwm as u16;
-        let payload = [motor_id, (raw >> 8) as u8, raw as u8];
-        self.send_frame(CMD_SET_SPEED, &payload);
+        self.send_frame(CMD_SET_SPEED, &[motor_id, (raw >> 8) as u8, raw as u8]);
     }
 
     fn cmd_stop(&mut self, motor_id: u8) {
@@ -215,16 +194,12 @@ impl Drop for Motor {
     }
 }
 
-fn checksum(cmd: u8, len: u8, payload: &[u8]) -> u8 {
+pub fn checksum(cmd: u8, len: u8, payload: &[u8]) -> u8 {
     payload.iter().fold(cmd ^ len, |acc, b| acc ^ *b)
 }
 
-fn put_be16(dst: &mut [u8], value: u16) {
-    dst[0] = (value >> 8) as u8;
-    dst[1] = value as u8;
-}
-
-fn map_deadzone(value: i32, min_speed: i32) -> i32 {
+/// 死区重映射：保证非零逻辑速度映射到 `>= min_speed`，能克服底盘静摩擦。
+pub fn map_deadzone(value: i32, min_speed: i32) -> i32 {
     if value == 0 {
         return 0;
     }
@@ -234,7 +209,7 @@ fn map_deadzone(value: i32, min_speed: i32) -> i32 {
     sign * mapped.min(100)
 }
 
-fn to_pwm(speed: i32, scale: i32) -> i16 {
+pub fn to_pwm(speed: i32, scale: i32) -> i16 {
     let clamped = speed.clamp(-100, 100);
     (clamped * scale / 100) as i16
 }
@@ -244,22 +219,17 @@ mod tests {
     use super::{checksum, map_deadzone, to_pwm};
 
     #[test]
-    fn checksum_matches_protocol() {
+    fn checksum_matches_esp32_protocol() {
         assert_eq!(checksum(0x02, 4, &[0x12, 0x48, 0x4E, 0x20]), 0x32);
     }
 
     #[test]
-    fn maps_deadzone_like_cpp_driver() {
-        assert_eq!(map_deadzone(0, 15), 0);
-        assert_eq!(map_deadzone(1, 15), 15);
-        assert_eq!(map_deadzone(-1, 15), -15);
-        assert_eq!(map_deadzone(100, 15), 100);
-    }
-
-    #[test]
-    fn maps_speed_to_pwm() {
-        assert_eq!(to_pwm(100, 150), 150);
-        assert_eq!(to_pwm(-100, 150), -150);
-        assert_eq!(to_pwm(50, 150), 75);
+    fn deadzone_and_pwm_scaling() {
+        assert_eq!(map_deadzone(0, 22), 0);
+        assert_eq!(map_deadzone(1, 22), 22);
+        assert_eq!(map_deadzone(-1, 22), -22);
+        assert_eq!(map_deadzone(100, 22), 100);
+        assert_eq!(to_pwm(100, 50), 50);
+        assert_eq!(to_pwm(-100, 50), -50);
     }
 }

@@ -1,19 +1,30 @@
-use crate::linux;
+#[cfg(unix)]
+use crate::hw::linux;
+#[cfg(unix)]
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io;
+#[cfg(unix)]
 use std::mem::MaybeUninit;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 pub struct SerialPort {
     file: File,
 }
 
+#[cfg(not(unix))]
+pub struct SerialPort;
+
+#[cfg(unix)]
 impl SerialPort {
-    pub fn open<P: AsRef<Path>>(path: P, baudrate: i32, nonblocking: bool) -> io::Result<Self> {
+    pub fn open(path: &str, baudrate: i32, nonblocking: bool) -> io::Result<Self> {
         let mut flags = linux::O_NOCTTY;
         if nonblocking {
             flags |= linux::O_NONBLOCK;
@@ -28,6 +39,7 @@ impl SerialPort {
     }
 
     pub fn write_all_drain(&mut self, data: &[u8]) -> io::Result<()> {
+        use std::io::Write;
         self.file.write_all(data)?;
         let ret = unsafe { linux::tcdrain(self.file.as_raw_fd()) };
         if ret < 0 {
@@ -37,6 +49,7 @@ impl SerialPort {
     }
 
     pub fn read_byte(&mut self, timeout: Duration) -> io::Result<Option<u8>> {
+        use std::io::Read;
         let deadline = Instant::now() + timeout;
         let mut byte = [0u8; 1];
         loop {
@@ -61,10 +74,30 @@ impl SerialPort {
     }
 }
 
+#[cfg(not(unix))]
+impl SerialPort {
+    pub fn open(_path: &str, _baudrate: i32, _nonblocking: bool) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "serial ports require a unix target",
+        ))
+    }
+
+    pub fn write_all_drain(&mut self, _data: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub fn read_byte(&mut self, _timeout: std::time::Duration) -> io::Result<Option<u8>> {
+        Ok(None)
+    }
+
+    pub fn flush(&self) {}
+}
+
+#[cfg(unix)]
 fn configure(fd: i32, baudrate: i32) -> io::Result<()> {
     let mut termios = MaybeUninit::<linux::Termios>::uninit();
-    let ret = unsafe { linux::tcgetattr(fd, termios.as_mut_ptr()) };
-    if ret < 0 {
+    if unsafe { linux::tcgetattr(fd, termios.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
     }
     let mut tty = unsafe { termios.assume_init() };
@@ -77,6 +110,7 @@ fn configure(fd: i32, baudrate: i32) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
 
+    // 115200 8N1 Raw 模式，无流控、无回显、无行缓冲。
     tty.c_cflag &= !linux::PARENB;
     tty.c_cflag &= !linux::PARODD;
     tty.c_cflag &= !linux::CSTOPB;
@@ -97,8 +131,8 @@ fn configure(fd: i32, baudrate: i32) -> io::Result<()> {
         | linux::ICRNL);
     tty.c_oflag &= !linux::OPOST;
     tty.c_lflag = 0;
-    tty.c_cc[6] = 0;
-    tty.c_cc[5] = 0;
+    tty.c_cc[6] = 0; // VMIN
+    tty.c_cc[5] = 0; // VTIME
 
     unsafe {
         linux::tcflush(fd, linux::TCIOFLUSH);
@@ -109,6 +143,7 @@ fn configure(fd: i32, baudrate: i32) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn baud_to_speed(baudrate: i32) -> linux::speed_t {
     match baudrate {
         9600 => linux::B9600,

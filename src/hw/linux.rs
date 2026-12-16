@@ -1,6 +1,5 @@
 #![allow(non_camel_case_types)]
 
-use std::ffi::c_void;
 use std::os::raw::{c_int, c_ulong};
 
 pub type tcflag_t = u32;
@@ -39,7 +38,6 @@ pub const CLOCAL: tcflag_t = 0o0004000;
 pub const CRTSCTS: tcflag_t = 0o20000000000;
 
 pub const TCSANOW: c_int = 0;
-pub const TCIFLUSH: c_int = 0;
 pub const TCIOFLUSH: c_int = 2;
 
 pub const SIGINT: c_int = 2;
@@ -69,5 +67,13 @@ unsafe extern "C" {
     pub fn tcflush(fd: c_int, queue_selector: c_int) -> c_int;
     pub fn tcdrain(fd: c_int) -> c_int;
     pub fn signal(signum: c_int, handler: SignalHandler) -> SignalHandler;
-    pub fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
+    pub fn sync();
+}
+
+/// 将内核文件系统脏页刷入磁盘（仅在 Unix 目标生效）。
+pub fn sync_disk() {
+    #[cfg(unix)]
+    unsafe {
+        sync();
+    }
 }
